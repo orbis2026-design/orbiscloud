@@ -1,0 +1,24 @@
+{
+  "products": {
+    "4": {
+      "roles_add": [
+        123456789012345678
+      ],
+      "roles_remove": [],
+      "server_actions": [
+        {
+          "server": "survival",
+          "type": "EXEC",
+          "payload": {
+            "command": "lp user {ign} parent add vip"
+          }
+        }
+      ]
+    },
+    "Example Package": {
+      "roles_add": [],
+      "roles_remove": [],
+      "server_actions": []
+    }
+  }
+}

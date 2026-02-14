@@ -1,0 +1,20 @@
+name: OrbisPaperAgent
+main: net.orbis.OrbisPaperAgent
+version: 1.2.0
+api-version: 1.21
+author: Orbis
+description: Polls Orbis Cloud bot for secure admin actions.
+commands:
+  maintenance:
+    description: Toggle Orbis maintenance mode for this server (Control Plane).
+    usage: /maintenance [status|on|off|toggle] [reason...]
+    permission: orbis.maintenance.manage
+  orbisagent:
+    description: Orbis Paper Agent admin command.
+    usage: /orbisagent <reload|health|ping>
+    permission: orbis.agent.admin
+permissions:
+  orbis.maintenance.manage:
+    default: op
+  orbis.agent.admin:
+    default: op

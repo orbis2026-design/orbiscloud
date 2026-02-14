@@ -1,0 +1,50 @@
+[
+  {
+    "id": "daily_join",
+    "enabled": true,
+    "trigger": "join",
+    "period": "daily",
+    "target_servers": [
+      "*"
+    ],
+    "delivery": {
+      "type": "MACRO",
+      "name": "reward_daily",
+      "args": {
+        "tier": "default"
+      }
+    }
+  },
+  {
+    "id": "weekly_network_thanks",
+    "enabled": true,
+    "trigger": "join",
+    "period": "weekly",
+    "target_servers": [
+      "*"
+    ],
+    "delivery": {
+      "type": "MACRO",
+      "name": "reward_weekly",
+      "args": {
+        "tier": "default"
+      }
+    }
+  },
+  {
+    "id": "welcome_skyblock",
+    "enabled": true,
+    "trigger": "join",
+    "period": "daily",
+    "target_servers": [
+      "skyblock"
+    ],
+    "delivery": {
+      "type": "MACRO",
+      "name": "reward_first_skyblock",
+      "args": {
+        "tier": "default"
+      }
+    }
+  }
+]

@@ -1,0 +1,9 @@
+{
+  "social": {
+    "enable": true,
+    "party_max_size": 6
+  },
+  "rewards": {
+    "enable": true
+  }
+}

@@ -1,0 +1,60 @@
+# OrbisProxyLink (Velocity) configuration
+#
+# This plugin enforces proxy-level gating (Discord link required) and provides /link + /survival.
+# Requests are signed with Signature v2 (anti-replay): X-Orbis-Ts / X-Orbis-Nonce / X-Orbis-Sig.
+
+# Bot API base URL (must be reachable from the Velocity machine)
+bot_base_url = "http://127.0.0.1:8765"
+
+# Same secret as API_SHARED_SECRET in your bot .env
+shared_secret = "CHANGE_THIS_TO_MATCH_BOT"
+
+# Server IDs from velocity.toml
+hub_server = "lobby"
+survival_server = "survival"
+
+# Optional: gate multiple backends (future-proof). If omitted, only survival_server is gated.
+# gated_servers = ["survival", "skyblock"]
+
+# Link code polling behavior
+poll_seconds = 3
+poll_timeout_seconds = 120
+
+# HTTP safety
+api_timeout_seconds = 5
+
+# Access decision caching (reduces API calls and avoids blocking the connect pipeline)
+access_cache_seconds = 15
+access_negative_cache_seconds = 5
+
+# Prevent chat spam when players repeatedly attempt to join a gated server
+gate_message_cooldown_seconds = 3
+
+# API path templates
+# Placeholders supported: {uuid}, {server}, {proxy}, {limit}
+access_check_path_template = "/access/survival/{uuid}"
+link_create_path = "/linkcode/create"
+link_status_path_template = "/linkcode/status/{uuid}"
+
+# Proxy action queue (optional)
+enable_action_polling = true
+proxy_action_name = "proxy"
+action_poll_seconds = 2
+action_poll_limit = 3
+action_poll_path_template = "/actions/poll/{proxy}?limit={limit}"
+action_ack_path = "/actions/ack"
+
+
+# Maintenance: if Orbis Cloud marks a server as maintenance=true, only players with this Velocity permission can join.
+maintenance_bypass_permission = "orbis.maintenance.bypass"
+
+# Link QoL: if set (non-empty) and LuckPerms is installed on Velocity, grant this group when link completes.
+# Set to "" to disable.
+link_grant_group = "memberplus"
+
+
+# Maintenance control (two-way): used by /maintenance in-game (Velocity) to toggle Orbis Cloud maintenance mode.
+maintenance_mode_path = "/maintenance/mode"
+
+# Permission required to use /maintenance in-game.
+maintenance_manage_permission = "orbis.maintenance.manage"

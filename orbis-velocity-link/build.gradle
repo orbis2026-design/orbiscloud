@@ -1,0 +1,65 @@
+plugins {
+    id 'java'
+    id 'com.github.johnrengelman.shadow' version '8.1.1'
+}
+
+group = 'net.orbis'
+version = '1.1.7'
+
+def velocityApiVersion = '3.4.0-SNAPSHOT'
+
+def gsonVersion = '2.10.1'
+
+def toml4jVersion = '0.7.2'
+
+repositories {
+    mavenCentral()
+    maven { url 'https://repo.papermc.io/repository/maven-public/' }
+}
+
+dependencies {
+    compileOnly "com.velocitypowered:velocity-api:${velocityApiVersion}"
+    annotationProcessor "com.velocitypowered:velocity-api:${velocityApiVersion}"
+
+    implementation "com.google.code.gson:gson:${gsonVersion}"
+    implementation "com.moandjiezana.toml:toml4j:${toml4jVersion}"
+
+    // Optional: LuckPerms API (proxy-level group grants). Provided at runtime by LuckPerms-Velocity
+    compileOnly "net.luckperms:api:5.5"
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
+}
+
+shadowJar {
+    archiveBaseName.set('orbis-velocity-link')
+    archiveVersion.set(project.version.toString())
+
+    // Hotfix for Windows ZIP output edge-cases:
+    // 1) Use a classifier so we don't overwrite a jar that might be locked/scanned
+    // 2) Exclude dependency META-INF entries (signatures, indexes, etc.)
+    // 3) Exclude duplicates rather than failing the build
+    archiveClassifier.set('all')
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    exclude 'META-INF/**'
+}
+
+tasks.build {
+    dependsOn tasks.shadowJar
+}
+ 
+// Fix duplicate velocity-plugin.json during :jar on Windows
+tasks.withType(Jar).configureEach {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+tasks.withType(ProcessResources).configureEach {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
