@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 /**
  * Simple route-transition overlay.
@@ -105,6 +105,26 @@ export function RouteLoaderLink({
       {children}
     </Link>
   );
+}
+
+/**
+ * Small hook for imperatively arming/disarming the route loader.
+ * Useful when you call router.push() programmatically (no <Link> click).
+ */
+export function useRouteLoader() {
+  const startLoading = useCallback(() => {
+    try {
+      (window as any).__orbisRouteLoading?.(true);
+    } catch {}
+  }, []);
+
+  const stopLoading = useCallback(() => {
+    try {
+      (window as any).__orbisRouteLoading?.(false);
+    } catch {}
+  }, []);
+
+  return { startLoading, stopLoading };
 }
 
 /**
