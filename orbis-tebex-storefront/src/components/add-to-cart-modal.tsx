@@ -191,7 +191,7 @@ export function AddToCartModal({
             {busy ? "Adding…" : "Add to cart"}
           </Button>
           <Button
-            variant="outline"
+            variant="subtle"
             onClick={() => onConfirm({ qty, goToCart: true })}
             disabled={busy || missingReceiver}
           >
