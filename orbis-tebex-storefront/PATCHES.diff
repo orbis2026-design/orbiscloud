@@ -1,0 +1,902 @@
+diff -ruN /mnt/data/orbis_patch_orig/storefront/.env.example /mnt/data/orbis_patch_final/storefront/.env.example
+--- /mnt/data/orbis_patch_orig/storefront/.env.example	2026-02-18 19:06:42.000000000 +0000
++++ /mnt/data/orbis_patch_final/storefront/.env.example	2026-02-18 22:03:27.961325268 +0000
+@@ -1,15 +1,27 @@
+-# Required: Tebex Headless webstore token (the account token used in /api/accounts/{token}/...)
++# === Tebex Headless ===
++# Tebex Headless webstore token (account token used in /api/accounts/{token}/...)
+ TEBEX_WEBSTORE_TOKEN=
+ 
+-# Required: Base URL where this storefront is hosted (no trailing slash)
++# Base URL where this storefront is hosted (no trailing slash)
+ PUBLIC_BASE_URL=http://localhost:3000
+ 
+-# Optional: Orbis session integration
+-# none = user manually enters identity
+-# orbis_cloud = call ORBIS_CLOUD_BASE_URL to resolve discordId + mcUsername
+-ORBIS_AUTH_MODE=none
+-ORBIS_CLOUD_BASE_URL=http://localhost:8080
+-ORBIS_CLOUD_SHARED_SECRET=change_me
++# === Discord OAuth (NextAuth) ===
++# Create an app in the Discord Developer Portal and set redirect URL:
++#   http://localhost:3000/api/auth/callback/discord
++DISCORD_CLIENT_ID=
++DISCORD_CLIENT_SECRET=
+ 
+-# Optional: Tebex basket creation on backend should forward client IP
++# NextAuth
++NEXTAUTH_URL=http://localhost:3000
++NEXTAUTH_SECRET=change_me_random_64chars
++
++# === Orbis Cloud integration (SIGNED + Discord bearer) ===
++# Orbis Cloud API base URL (no trailing slash)
++ORBIS_CLOUD_BASE_URL=http://127.0.0.1:8765
++
++# Storefront signing key (must exist in Orbis Cloud ORBIS_KEYRING_JSON)
++ORBIS_STOREFRONT_KEY_ID=storefront
++ORBIS_STOREFRONT_SECRET=change_me_random_64chars
++
++# Optional: Tebex basket creation on backend should forward client IP.
+ # If behind a proxy, Next reads x-forwarded-for automatically in our code.
+diff -ruN /mnt/data/orbis_patch_orig/storefront/PATCHES.diff /mnt/data/orbis_patch_final/storefront/PATCHES.diff
+--- /mnt/data/orbis_patch_orig/storefront/PATCHES.diff	1970-01-01 00:00:00.000000000 +0000
++++ /mnt/data/orbis_patch_final/storefront/PATCHES.diff	2026-02-18 22:07:45.348248963 +0000
+@@ -0,0 +1,40 @@
++diff -ruN /mnt/data/orbis_patch_orig/storefront/.env.example /mnt/data/orbis_patch_final/storefront/.env.example
++--- /mnt/data/orbis_patch_orig/storefront/.env.example	2026-02-18 19:06:42.000000000 +0000
+++++ /mnt/data/orbis_patch_final/storefront/.env.example	2026-02-18 22:03:27.961325268 +0000
++@@ -1,15 +1,27 @@
++-# Required: Tebex Headless webstore token (the account token used in /api/accounts/{token}/...)
+++# === Tebex Headless ===
+++# Tebex Headless webstore token (account token used in /api/accounts/{token}/...)
++ TEBEX_WEBSTORE_TOKEN=
++ 
++-# Required: Base URL where this storefront is hosted (no trailing slash)
+++# Base URL where this storefront is hosted (no trailing slash)
++ PUBLIC_BASE_URL=http://localhost:3000
++ 
++-# Optional: Orbis session integration
++-# none = user manually enters identity
++-# orbis_cloud = call ORBIS_CLOUD_BASE_URL to resolve discordId + mcUsername
++-ORBIS_AUTH_MODE=none
++-ORBIS_CLOUD_BASE_URL=http://localhost:8080
++-ORBIS_CLOUD_SHARED_SECRET=change_me
+++# === Discord OAuth (NextAuth) ===
+++# Create an app in the Discord Developer Portal and set redirect URL:
+++#   http://localhost:3000/api/auth/callback/discord
+++DISCORD_CLIENT_ID=
+++DISCORD_CLIENT_SECRET=
++ 
++-# Optional: Tebex basket creation on backend should forward client IP
+++# NextAuth
+++NEXTAUTH_URL=http://localhost:3000
+++NEXTAUTH_SECRET=change_me_random_64chars
+++
+++# === Orbis Cloud integration (SIGNED + Discord bearer) ===
+++# Orbis Cloud API base URL (no trailing slash)
+++ORBIS_CLOUD_BASE_URL=http://127.0.0.1:8765
+++
+++# Storefront signing key (must exist in Orbis Cloud ORBIS_KEYRING_JSON)
+++ORBIS_STOREFRONT_KEY_ID=storefront
+++ORBIS_STOREFRONT_SECRET=change_me_random_64chars
+++
+++# Optional: Tebex basket creation on backend should forward client IP.
++ # If behind a proxy, Next reads x-forwarded-for automatically in our code.
+diff -ruN /mnt/data/orbis_patch_orig/storefront/README.md /mnt/data/orbis_patch_final/storefront/README.md
+--- /mnt/data/orbis_patch_orig/storefront/README.md	2026-02-18 19:23:28.000000000 +0000
++++ /mnt/data/orbis_patch_final/storefront/README.md	2026-02-18 22:04:00.080190608 +0000
+@@ -1,36 +1,49 @@
+ # Orbis Tebex Storefront (Headless)
+ 
+-A minimal, premium storefront for your Minecraft network powered by **Tebex Headless API** + **embedded Tebex.js checkout**.
++A minimal, premium storefront for your Minecraft network powered by **Tebex Headless API** + **embedded Tebex checkout**.
+ 
+-This repo is intentionally small:
+-- Tebex handles payments + tax/VAT flows.
+-- Orbis handles identity (Discord ↔ Minecraft) and delivery (via your existing Cloud + plugins).
+-- The storefront is a thin UX layer that feels like *Orbis*, not a generic donation page.
++Design goals:
++- Modern + minimal UI (Orbis gradient + rank gradients)
++- Storefront-only fulfillment (prevents spoofing)
++- Tight integration with Orbis Cloud + Discord link system
++
++---
+ 
+ ## What’s included
+ - Next.js (App Router) + Tailwind
+ - Brand tokens: Orbis gradient + rank gradients
+-- API route proxy for Tebex endpoints:
++- NextAuth (Discord OAuth) for storefront sign-in
++- Orbis Cloud signed calls (Signature v2) to resolve linked Minecraft accounts
++- Tebex Headless proxy routes:
+   - `GET /api/tebex/listings`
+-  - `POST /api/tebex/basket`
++  - `POST /api/tebex/basket` (creates a basket **with custom.orbis_uuid**)
+   - `GET /api/tebex/basket/:ident`
+   - `POST /api/tebex/basket/:ident/packages`
++- `/link` page to pick your linked Minecraft identity
+ - Embedded checkout page (`/checkout?ident=...`) using `https://js.tebex.io/v/1.js`
+ 
++---
++
+ ## Requirements
+-- Node.js 20+ (Node 22 recommended for local dev)
+-- A Tebex store with Headless enabled (webstore token)
++- Node.js 20+ (Node 22 recommended)
++- Tebex store with **Headless API** enabled (webstore token)
++- Discord Developer Portal app (OAuth2)
++- Orbis Cloud running with `ORBIS_KEYRING_JSON` configured
+ 
+-This project pins **Next.js 15.5.12** for stability (latest stable in early Feb 2026). (Tebex integration is independent of Next version.)
++---
+ 
+ ## Quickstart (any OS)
+ 1) Copy env
+ ```bash
+ cp .env.example .env
+ ```
++
+ 2) Fill `.env`:
+ - `TEBEX_WEBSTORE_TOKEN`
+-- `PUBLIC_BASE_URL` (for local dev: http://localhost:3000)
++- `PUBLIC_BASE_URL`
++- Discord OAuth: `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`
++- NextAuth: `NEXTAUTH_URL`, `NEXTAUTH_SECRET`
++- Orbis Cloud: `ORBIS_CLOUD_BASE_URL`, `ORBIS_STOREFRONT_SECRET`
+ 
+ 3) Install + run
+ ```bash
+@@ -41,122 +54,37 @@
+ 
+ ---
+ 
+-# Installation: Ubuntu (22.04/24.04)
+-### Option A: Node via nvm (recommended)
+-```bash
+-sudo apt update
+-sudo apt install -y curl ca-certificates
+-curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
+-source ~/.bashrc
+-nvm install --lts
+-nvm use --lts
+-node -v
+-```
+-
+-Then:
+-```bash
+-git clone <your-repo-url>
+-cd orbis-tebex-storefront
+-cp .env.example .env
+-nano .env
+-npm i
+-npm run dev
+-```
+-
+-### Option B: Docker (fastest, repeatable)
+-```bash
+-cp .env.example .env
+-nano .env
+-docker compose up --build
+-```
+-Visit http://localhost:3000
+-
+----
+-
+-# Installation: Windows 10/11
+-### Option A: Node LTS installer
+-- Install Node.js LTS from nodejs.org
+-- Reboot terminal
+-- Then:
+-```powershell
+-git clone <your-repo-url>
+-cd orbis-tebex-storefront
+-copy .env.example .env
+-notepad .env
+-npm i
+-npm run dev
+-```
+-
+-### Option B: Docker Desktop
+-- Install Docker Desktop
+-- In PowerShell:
+-```powershell
+-copy .env.example .env
+-notepad .env
+-docker compose up --build
+-```
+-
+----
++## Orbis Cloud requirements (storefront-only)
++This storefront creates Tebex baskets with:
++- `custom.orbis_uuid`
++- `custom.orbis_ign`
++- `custom.orbis_discord_id`
+ 
+-# Tebex configuration notes
+-- You need the **webstore token** used by Headless endpoints: `https://headless.tebex.io/api/accounts/{token}/...`
+-- This repo creates baskets server-side; Tebex recommends providing the customer IP when doing so (we read `x-forwarded-for` automatically where available).
++Orbis Cloud is configured to **reject any Tebex payment.completed** event missing `custom.orbis_uuid`. That means:
++- Purchases from the classic Tebex store page will be ignored/rejected
++- Only purchases made through this frontend will be fulfilled
+ 
+ ---
+ 
+-# Hosting options (by $ / month)
+-The storefront is a Next.js app (server + routes). So “static-only hosting” is only viable if you remove API routes or move them elsewhere.
++## Hosting options (by $/month)
++This is a Next.js app with server routes.
+ 
+-## $0: Best “start now” picks
+-- **Vercel Hobby**: free plan, most seamless for Next.js deployments. citeturn0search0turn0search4
+-- **Cloudflare Pages**: free tier exists and is generous for static; for full Next.js server features you typically deploy via Workers/Pages Functions and may hit platform constraints. citeturn1search14turn1search18turn1search6
+-- **Netlify Free/Starter**: $0 plans exist; note newer accounts may be on credit-based billing. citeturn1search3turn1search7turn1search15
++$0 (good for MVP)
++- Vercel hobby tier
++- Netlify starter tier
++- Cloudflare Pages + Functions/Workers
+ 
+-## $3–$10: Simple paid (minimal ops)
+-- **DigitalOcean App Platform**: static free tier; web hosting starts around $3/mo. citeturn1search0turn1search4
+-- **Fly.io**: small “shared-cpu-1x” instances can be a few dollars/month depending on RAM. citeturn0search2turn0search10
+-- **Railway**: free plan exists, but their pricing page notes a trial/credit model that can become ~$1/mo after initial credits. citeturn0search3turn0search7
++Low-cost paid (simpler ops)
++- Fly.io
++- Railway
++- Render
+ 
+-## $4–$25: VPS (maximum control, more ops)
+-- **Hetzner Cloud**: entry plans are low-cost and billed hourly with a monthly cap. citeturn1search9turn1search5
+-  - Ideal if you want to colocate this storefront with your Orbis Cloud services and keep everything under one roof (Docker + Caddy/Nginx).
++VPS (maximum control)
++- Hetzner / DigitalOcean / Linode (Docker + Caddy/Nginx)
+ 
+-### Suggested hosting path
+-- MVP + fastest shipping: **Vercel Hobby**
+-- When you want “single box” operations: **Hetzner VPS + Docker**
++Pricing changes often. Check provider pages for current limits.
+ 
+ ---
+ 
+-# Roadmap
++## Roadmap
+ See `docs/ROADMAP.md`.
+-
+----
+-
+-# Next steps you should do first (practical)
+-1) Rename Tebex rank packages to a strict convention:
+-   - `Rank: Cirrus`, `Rank: Cumulus`, `Rank: Stratus`, `Rank: Nimbus`, `Rank: Zenith`
+-2) Implement Phase 1 rank mapping (auto-detect by package name).
+-3) Add basket contents UI (line items, totals).
+-4) Replace identity prompts with Orbis Cloud session resolution.
+-
+-## Implemented upgrades (Feb 2026)
+-- Live Tebex listings rendered into rank cards (auto-mapped by package name).
+-- Cart line items + totals (fetched from `/baskets/{ident}`).
+-- Remove-from-cart support.
+-- Coupon / gift card / creator code apply/remove UI (collapsed “Discounts” panel).
+-
+-## Naming convention (important)
+-Name your Tebex packages exactly like:
+-- `Rank: Cirrus`
+-- `Rank: Cumulus`
+-- `Rank: Stratus`
+-- `Rank: Nimbus`
+-- `Rank: Zenith`
+-
+-The storefront will find these and wire the “Select” buttons automatically.
+-
+-## Next premium steps
+-- Replace prompt-based identity with Orbis Cloud session resolution (Discord-linked flow).
+-- Webhooks → Orbis Cloud: delivery status + role sync + revoke on refunds.
+-- Receipt page with “Delivery pending / delivered”.
+-
+diff -ruN /mnt/data/orbis_patch_orig/storefront/package.json /mnt/data/orbis_patch_final/storefront/package.json
+--- /mnt/data/orbis_patch_orig/storefront/package.json	2026-02-18 19:23:28.000000000 +0000
++++ /mnt/data/orbis_patch_final/storefront/package.json	2026-02-18 21:59:34.478130329 +0000
+@@ -20,7 +20,8 @@
+     "sonner": "1.7.2",
+     "react-hook-form": "7.55.0",
+     "@hookform/resolvers": "3.9.1",
+-    "zod": "3.24.2"
++    "zod": "3.24.2",
++    "next-auth": "4.24.7"
+   },
+   "devDependencies": {
+     "@types/node": "22.13.4",
+@@ -33,4 +34,4 @@
+     "typescript": "5.7.3",
+     "autoprefixer": "10.4.20"
+   }
+-}
+\ No newline at end of file
++}
+diff -ruN /mnt/data/orbis_patch_orig/storefront/src/app/api/auth/[...nextauth]/route.ts /mnt/data/orbis_patch_final/storefront/src/app/api/auth/[...nextauth]/route.ts
+--- /mnt/data/orbis_patch_orig/storefront/src/app/api/auth/[...nextauth]/route.ts	1970-01-01 00:00:00.000000000 +0000
++++ /mnt/data/orbis_patch_final/storefront/src/app/api/auth/[...nextauth]/route.ts	2026-02-18 22:00:29.407736294 +0000
+@@ -0,0 +1,6 @@
++import NextAuth from "next-auth";
++import { authOptions } from "@/lib/auth";
++
++const handler = NextAuth(authOptions);
++
++export { handler as GET, handler as POST };
+diff -ruN /mnt/data/orbis_patch_orig/storefront/src/app/api/orbis/linked/route.ts /mnt/data/orbis_patch_final/storefront/src/app/api/orbis/linked/route.ts
+--- /mnt/data/orbis_patch_orig/storefront/src/app/api/orbis/linked/route.ts	1970-01-01 00:00:00.000000000 +0000
++++ /mnt/data/orbis_patch_final/storefront/src/app/api/orbis/linked/route.ts	2026-02-18 22:01:43.954353202 +0000
+@@ -0,0 +1,16 @@
++import { NextResponse } from "next/server";
++import { getServerSession } from "next-auth";
++import { authOptions } from "@/lib/auth";
++import { fetchLinkedAccounts } from "@/lib/orbis-cloud";
++
++export async function GET() {
++  const session = await getServerSession(authOptions);
++  const accessToken = (session as any)?.accessToken as string | undefined;
++
++  if (!accessToken) {
++    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
++  }
++
++  const accounts = await fetchLinkedAccounts(accessToken);
++  return NextResponse.json({ accounts });
++}
+diff -ruN /mnt/data/orbis_patch_orig/storefront/src/app/api/tebex/basket/[ident]/packages/route.ts /mnt/data/orbis_patch_final/storefront/src/app/api/tebex/basket/[ident]/packages/route.ts
+--- /mnt/data/orbis_patch_orig/storefront/src/app/api/tebex/basket/[ident]/packages/route.ts	2026-02-18 19:06:42.000000000 +0000
++++ /mnt/data/orbis_patch_final/storefront/src/app/api/tebex/basket/[ident]/packages/route.ts	2026-02-18 22:03:04.836531060 +0000
+@@ -5,7 +5,7 @@
+   const token = process.env.TEBEX_WEBSTORE_TOKEN!;
+   const ident = ctx.params.ident;
+ 
+-  const { packageId, quantity, discordId, serverId } = await req.json();
++  const { packageId, quantity, serverId } = await req.json();
+ 
+   if (!packageId) {
+     return NextResponse.json({ error: "packageId is required" }, { status: 400 });
+@@ -15,7 +15,6 @@
+     package_id: String(packageId),
+     quantity: Number(quantity ?? 1),
+     variable_data: {
+-      ...(discordId ? { discord_id: String(discordId) } : {}),
+       ...(serverId ? { server_id: String(serverId) } : {}),
+     },
+   };
+diff -ruN /mnt/data/orbis_patch_orig/storefront/src/app/api/tebex/basket/route.ts /mnt/data/orbis_patch_final/storefront/src/app/api/tebex/basket/route.ts
+--- /mnt/data/orbis_patch_orig/storefront/src/app/api/tebex/basket/route.ts	2026-02-18 19:06:42.000000000 +0000
++++ /mnt/data/orbis_patch_final/storefront/src/app/api/tebex/basket/route.ts	2026-02-18 22:02:58.661623134 +0000
+@@ -1,4 +1,7 @@
+ import { NextResponse } from "next/server";
++import { getServerSession } from "next-auth";
++import { authOptions } from "@/lib/auth";
++import { fetchLinkedAccounts } from "@/lib/orbis-cloud";
+ import { tebexPost } from "@/lib/tebex";
+ 
+ function clientIp(req: Request): string | undefined {
+@@ -8,12 +11,31 @@
+   return xff.split(",")[0]?.trim() || undefined;
+ }
+ 
++function normUuid(u: string): string {
++  return u.trim().toLowerCase();
++}
++
+ export async function POST(req: Request) {
+   const token = process.env.TEBEX_WEBSTORE_TOKEN!;
+-  const { mcUsername, discordId } = await req.json();
+ 
+-  if (!mcUsername || typeof mcUsername !== "string") {
+-    return NextResponse.json({ error: "mcUsername is required" }, { status: 400 });
++  const session = await getServerSession(authOptions);
++  const accessToken = (session as any)?.accessToken as string | undefined;
++  const discordId = (session as any)?.discordId as string | undefined;
++
++  if (!accessToken || !discordId) {
++    return NextResponse.json({ error: "Discord authentication required" }, { status: 401 });
++  }
++
++  const { uuid } = await req.json();
++  if (!uuid || typeof uuid !== "string") {
++    return NextResponse.json({ error: "uuid is required" }, { status: 400 });
++  }
++
++  // Verify the requested UUID belongs to this Discord account.
++  const accounts = await fetchLinkedAccounts(accessToken);
++  const target = accounts.find((a) => normUuid(a.uuid) === normUuid(uuid));
++  if (!target) {
++    return NextResponse.json({ error: "UUID is not linked to this Discord" }, { status: 403 });
+   }
+ 
+   const ip = clientIp(req);
+@@ -22,8 +44,15 @@
+     complete_url: `${process.env.PUBLIC_BASE_URL}/checkout?done=1`,
+     cancel_url: `${process.env.PUBLIC_BASE_URL}/cart`,
+     complete_auto_redirect: true,
+-    username: mcUsername,
+-    custom: { discord_id: discordId ?? null },
++    username: target.ign,
++
++    // IMPORTANT: Storefront-only enforcement.
++    // Orbis Cloud rejects any fulfillment missing custom.orbis_uuid.
++    custom: {
++      orbis_uuid: target.uuid,
++      orbis_ign: target.ign,
++      orbis_discord_id: target.discordId,
++    },
+   };
+ 
+   // Tebex requires IP if you create basket server-side (helps with fraud checks).
+diff -ruN /mnt/data/orbis_patch_orig/storefront/src/app/layout.tsx /mnt/data/orbis_patch_final/storefront/src/app/layout.tsx
+--- /mnt/data/orbis_patch_orig/storefront/src/app/layout.tsx	2026-02-18 19:23:28.000000000 +0000
++++ /mnt/data/orbis_patch_final/storefront/src/app/layout.tsx	2026-02-18 22:01:08.736202965 +0000
+@@ -2,6 +2,7 @@
+ import type { Metadata } from "next";
+ import { SiteHeader } from "@/components/site-header";
+ import { AppToaster } from "@/components/toaster";
++import { Providers } from "@/app/providers";
+ 
+ export const metadata: Metadata = {
+   title: "Orbis Store",
+@@ -12,9 +13,11 @@
+   return (
+     <html lang="en">
+       <body>
+-        <SiteHeader />
+-        <main className="mx-auto max-w-6xl px-4 pb-16 pt-8">{children}</main>
+-            <AppToaster />
++        <Providers>
++          <SiteHeader />
++          <main className="mx-auto max-w-6xl px-4 pb-16 pt-8">{children}</main>
++          <AppToaster />
++        </Providers>
+       </body>
+     </html>
+   );
+diff -ruN /mnt/data/orbis_patch_orig/storefront/src/app/link/page.tsx /mnt/data/orbis_patch_final/storefront/src/app/link/page.tsx
+--- /mnt/data/orbis_patch_orig/storefront/src/app/link/page.tsx	1970-01-01 00:00:00.000000000 +0000
++++ /mnt/data/orbis_patch_final/storefront/src/app/link/page.tsx	2026-02-18 22:02:15.871741275 +0000
+@@ -0,0 +1,125 @@
++"use client";
++
++import { useEffect, useMemo, useState } from "react";
++import { useRouter, useSearchParams } from "next/navigation";
++import { useSession, signIn } from "next-auth/react";
++import { Button } from "@/components/ui/button";
++import { clearBasketIdent } from "@/lib/cart";
++import { getIdentity, setIdentity, type OrbisIdentity } from "@/lib/identity";
++
++type LinkedAccount = { uuid: string; ign: string; discordId: string };
++
++async function api<T>(path: string): Promise<T> {
++  const res = await fetch(path, { cache: "no-store" });
++  if (!res.ok) throw new Error(await res.text().catch(() => ""));
++  return res.json() as Promise<T>;
++}
++
++export default function LinkPage() {
++  const { status, data } = useSession();
++  const [accounts, setAccounts] = useState<LinkedAccount[]>([]);
++  const [error, setError] = useState<string | null>(null);
++  const [loading, setLoading] = useState(false);
++
++  const router = useRouter();
++  const sp = useSearchParams();
++  const next = sp.get("next") || "/";
++
++  const active = useMemo(() => getIdentity(), []);
++
++  useEffect(() => {
++    if (status !== "authenticated") return;
++    setLoading(true);
++    api<{ accounts: LinkedAccount[] }>("/api/orbis/linked")
++      .then((r) => {
++        setAccounts(r.accounts || []);
++        setError(null);
++      })
++      .catch((e) => setError(String(e?.message || e)))
++      .finally(() => setLoading(false));
++  }, [status]);
++
++  function select(a: LinkedAccount) {
++    const id: OrbisIdentity = {
++      uuid: a.uuid,
++      ign: a.ign,
++      discordId: a.discordId,
++    };
++    setIdentity(id);
++    clearBasketIdent();
++    router.push(next);
++  }
++
++  return (
++    <div className="space-y-4">
++      <div className="rounded-3xl border border-white/10 bg-card p-6">
++        <h1 className="text-2xl font-semibold">Link</h1>
++        <p className="mt-2 text-sm text-white/70">
++          This store only fulfills purchases that come from the Orbis storefront. Connect Discord and pick your linked Minecraft account.
++        </p>
++      </div>
++
++      {status !== "authenticated" ? (
++        <div className="rounded-3xl border border-white/10 bg-card p-6">
++          <div className="text-sm text-white/70">Discord sign-in required.</div>
++          <div className="mt-4">
++            <Button onClick={() => signIn("discord")}>Connect Discord</Button>
++          </div>
++        </div>
++      ) : (
++        <div className="rounded-3xl border border-white/10 bg-card p-6">
++          <div className="flex items-center justify-between gap-4">
++            <div>
++              <div className="text-sm text-white/70">Signed in</div>
++              <div className="mt-1 text-base">{(data as any)?.discordUsername ? `@${(data as any).discordUsername}` : "Discord"}</div>
++            </div>
++            {active ? (
++              <div className="text-right">
++                <div className="text-sm text-white/70">Active identity</div>
++                <div className="mt-1 font-medium">{active.ign}</div>
++                <div className="text-xs text-white/50">{active.uuid}</div>
++              </div>
++            ) : null}
++          </div>
++
++          <div className="mt-6">
++            <div className="text-sm font-medium">Choose linked account</div>
++            <div className="mt-3 grid gap-3 sm:grid-cols-2">
++              {loading ? (
++                <div className="rounded-2xl border border-white/10 bg-white/5 p-4 text-sm text-white/60">Loading…</div>
++              ) : accounts.length ? (
++                accounts.map((a) => (
++                  <button
++                    key={a.uuid}
++                    onClick={() => select(a)}
++                    className="group rounded-2xl border border-white/10 bg-black/10 p-4 text-left transition hover:bg-white/5"
++                  >
++                    <div className="flex items-center justify-between">
++                      <div className="font-medium">{a.ign}</div>
++                      <div className="text-xs text-white/50 group-hover:text-white/70">Select</div>
++                    </div>
++                    <div className="mt-2 text-xs text-white/50">{a.uuid}</div>
++                  </button>
++                ))
++              ) : (
++                <div className="rounded-2xl border border-white/10 bg-black/10 p-4 text-sm text-white/60">
++                  No linked accounts found. Link your Discord in-game first.
++                </div>
++              )}
++            </div>
++            {error ? <div className="mt-3 text-sm text-red-300">{error}</div> : null}
++          </div>
++        </div>
++      )}
++
++      <div className="rounded-3xl border border-white/10 bg-card p-6">
++        <div className="text-sm text-white/70">Why this exists</div>
++        <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-white/70">
++          <li>Prevents spoofing: no Discord role grants without a verified network link.</li>
++          <li>Enforces storefront-only purchases: classic Tebex store orders are rejected.</li>
++          <li>Less support: fewer mismatched usernames, fewer delivery disputes.</li>
++        </ul>
++      </div>
++    </div>
++  );
++}
+diff -ruN /mnt/data/orbis_patch_orig/storefront/src/app/providers.tsx /mnt/data/orbis_patch_final/storefront/src/app/providers.tsx
+--- /mnt/data/orbis_patch_orig/storefront/src/app/providers.tsx	1970-01-01 00:00:00.000000000 +0000
++++ /mnt/data/orbis_patch_final/storefront/src/app/providers.tsx	2026-02-18 22:00:34.560438491 +0000
+@@ -0,0 +1,7 @@
++"use client";
++
++import { SessionProvider } from "next-auth/react";
++
++export function Providers({ children }: { children: React.ReactNode }) {
++  return <SessionProvider>{children}</SessionProvider>;
++}
+diff -ruN /mnt/data/orbis_patch_orig/storefront/src/components/account-badge.tsx /mnt/data/orbis_patch_final/storefront/src/components/account-badge.tsx
+--- /mnt/data/orbis_patch_orig/storefront/src/components/account-badge.tsx	1970-01-01 00:00:00.000000000 +0000
++++ /mnt/data/orbis_patch_final/storefront/src/components/account-badge.tsx	2026-02-18 22:00:45.202859860 +0000
+@@ -0,0 +1,34 @@
++"use client";
++
++import Link from "next/link";
++import { signIn, signOut, useSession } from "next-auth/react";
++import { Button } from "@/components/ui/button";
++
++export function AccountBadge() {
++  const { data, status } = useSession();
++  const signedIn = status === "authenticated";
++  const discordName = (data as any)?.discordUsername as string | undefined;
++
++  if (status === "loading") {
++    return <div className="h-9 w-28 animate-pulse rounded-xl border border-white/10 bg-white/5" />;
++  }
++
++  if (!signedIn) {
++    return (
++      <Button variant="ghost" onClick={() => signIn("discord")}>
++        Connect Discord
++      </Button>
++    );
++  }
++
++  return (
++    <div className="flex items-center gap-2">
++      <Link className="text-sm text-white/70 hover:text-white" href="/link">
++        {discordName ? `@${discordName}` : "Linked"}
++      </Link>
++      <Button variant="ghost" onClick={() => signOut()}>
++        Sign out
++      </Button>
++    </div>
++  );
++}
+diff -ruN /mnt/data/orbis_patch_orig/storefront/src/components/site-header.tsx /mnt/data/orbis_patch_final/storefront/src/components/site-header.tsx
+--- /mnt/data/orbis_patch_orig/storefront/src/components/site-header.tsx	2026-02-18 19:24:44.000000000 +0000
++++ /mnt/data/orbis_patch_final/storefront/src/components/site-header.tsx	2026-02-18 22:01:00.639265826 +0000
+@@ -1,5 +1,6 @@
+ import Link from "next/link";
+ import { CartLink } from "@/components/cart-link";
++import { AccountBadge } from "@/components/account-badge";
+ import { GradientText } from "./gradient-text";
+ 
+ export function SiteHeader() {
+@@ -13,7 +14,9 @@
+ 
+         <nav className="flex items-center gap-5 text-sm text-white/70">
+           <Link className="hover:text-white" href="/ranks">Ranks</Link>
++          <Link className="hover:text-white" href="/link">Link</Link>
+           <CartLink />
++          <AccountBadge />
+         </nav>
+       </div>
+     </header>
+diff -ruN /mnt/data/orbis_patch_orig/storefront/src/lib/auth.ts /mnt/data/orbis_patch_final/storefront/src/lib/auth.ts
+--- /mnt/data/orbis_patch_orig/storefront/src/lib/auth.ts	1970-01-01 00:00:00.000000000 +0000
++++ /mnt/data/orbis_patch_final/storefront/src/lib/auth.ts	2026-02-18 22:00:21.334780044 +0000
+@@ -0,0 +1,40 @@
++import type { NextAuthOptions } from "next-auth";
++import DiscordProvider from "next-auth/providers/discord";
++
++// Minimal Discord auth (identify only). We only need a stable Discord user id.
++export const authOptions: NextAuthOptions = {
++  providers: [
++    DiscordProvider({
++      clientId: process.env.DISCORD_CLIENT_ID ?? "",
++      clientSecret: process.env.DISCORD_CLIENT_SECRET ?? "",
++      authorization: { params: { scope: "identify" } },
++    }),
++  ],
++  session: { strategy: "jwt" },
++  callbacks: {
++    async jwt({ token, account, profile }) {
++      // Persist OAuth access token + Discord user id into the JWT.
++      if (account?.access_token) {
++        // @ts-expect-error - custom token fields
++        token.accessToken = account.access_token;
++      }
++      if (profile && typeof (profile as any).id === "string") {
++        // @ts-expect-error - custom token fields
++        token.discordId = (profile as any).id;
++        // @ts-expect-error - custom token fields
++        token.discordUsername = (profile as any).username ?? token.discordUsername;
++      }
++      return token;
++    },
++    async session({ session, token }) {
++      // Expose to server routes via getServerSession.
++      // @ts-expect-error - custom session fields
++      session.accessToken = token.accessToken;
++      // @ts-expect-error - custom session fields
++      session.discordId = token.discordId;
++      // @ts-expect-error - custom session fields
++      session.discordUsername = token.discordUsername;
++      return session;
++    },
++  },
++};
+diff -ruN /mnt/data/orbis_patch_orig/storefront/src/lib/identity.ts /mnt/data/orbis_patch_final/storefront/src/lib/identity.ts
+--- /mnt/data/orbis_patch_orig/storefront/src/lib/identity.ts	2026-02-18 19:06:42.000000000 +0000
++++ /mnt/data/orbis_patch_final/storefront/src/lib/identity.ts	2026-02-18 22:02:22.244348480 +0000
+@@ -1,6 +1,7 @@
+ export type OrbisIdentity = {
+-  mcUsername: string;
+-  discordId?: string;
++  uuid: string;
++  ign: string;
++  discordId: string;
+ };
+ 
+ const KEY = "orbis_store_identity";
+@@ -9,10 +10,21 @@
+   if (typeof window === "undefined") return null;
+   const raw = window.localStorage.getItem(KEY);
+   if (!raw) return null;
+-  try { return JSON.parse(raw) as OrbisIdentity; } catch { return null; }
++  try {
++    const v = JSON.parse(raw) as OrbisIdentity;
++    if (!v?.uuid || !v?.ign) return null;
++    return v;
++  } catch {
++    return null;
++  }
+ }
+ 
+ export function setIdentity(id: OrbisIdentity) {
+   if (typeof window === "undefined") return;
+   window.localStorage.setItem(KEY, JSON.stringify(id));
+ }
++
++export function clearIdentity() {
++  if (typeof window === "undefined") return;
++  window.localStorage.removeItem(KEY);
++}
+diff -ruN /mnt/data/orbis_patch_orig/storefront/src/lib/orbis-cloud.ts /mnt/data/orbis_patch_final/storefront/src/lib/orbis-cloud.ts
+--- /mnt/data/orbis_patch_orig/storefront/src/lib/orbis-cloud.ts	1970-01-01 00:00:00.000000000 +0000
++++ /mnt/data/orbis_patch_final/storefront/src/lib/orbis-cloud.ts	2026-02-18 22:07:36.074587380 +0000
+@@ -0,0 +1,96 @@
++import crypto from "crypto";
++
++export type LinkedAccount = {
++  uuid: string;
++  ign: string;
++  discordId: string;
++};
++
++function mustEnv(key: string): string {
++  const v = process.env[key];
++  if (!v) throw new Error(`Missing env ${key}`);
++  return v;
++}
++
++function sha256Hex(buf: Buffer): string {
++  return crypto.createHash("sha256").update(buf).digest("hex");
++}
++
++function hmacHex(secret: string, msg: string): string {
++  return crypto.createHmac("sha256", secret).update(msg).digest("hex");
++}
++
++function baseUrl(): string {
++  const raw = mustEnv("ORBIS_CLOUD_BASE_URL");
++  return raw.endsWith("/") ? raw.slice(0, -1) : raw;
++}
++
++function keyId(): string {
++  return (process.env.ORBIS_STOREFRONT_KEY_ID || "storefront").trim() || "storefront";
++}
++
++function secret(): string {
++  return mustEnv("ORBIS_STOREFRONT_SECRET");
++}
++
++export async function orbisSignedFetch(pathAndQuery: string, init: {
++  method?: string;
++  body?: unknown;
++  bearerDiscordToken?: string;
++  timeoutMs?: number;
++} = {}) {
++  const method = (init.method || "GET").toUpperCase();
++  const bodyBytes = init.body === undefined ? Buffer.from("") : Buffer.from(JSON.stringify(init.body));
++
++  const ts = Math.floor(Date.now() / 1000);
++  const nonce = crypto.randomUUID();
++
++  const canon = `${ts}.${nonce}.${method}.${pathAndQuery}.${sha256Hex(bodyBytes)}`;
++  const sig = hmacHex(secret(), canon);
++
++  const headers: Record<string, string> = {
++    "Content-Type": "application/json",
++    "X-Orbis-Ts": String(ts),
++    "X-Orbis-Nonce": nonce,
++    "X-Orbis-Sig": sig,
++    "X-Orbis-KeyId": keyId(),
++  };
++
++  if (init.bearerDiscordToken) {
++    headers["Authorization"] = `Bearer ${init.bearerDiscordToken}`;
++  }
++
++  const ctrl = new AbortController();
++  const t = setTimeout(() => ctrl.abort(), init.timeoutMs ?? 5000);
++
++  try {
++    const res = await fetch(`${baseUrl()}${pathAndQuery}`, {
++      method,
++      headers,
++      body: method === "GET" || method === "HEAD" ? undefined : bodyBytes,
++      signal: ctrl.signal,
++      cache: "no-store",
++    });
++
++    const text = await res.text().catch(() => "");
++    if (!res.ok) {
++      throw new Error(`Orbis Cloud ${pathAndQuery} failed: ${res.status}${text ? ` — ${text}` : ""}`);
++    }
++    return text ? JSON.parse(text) : null;
++  } finally {
++    clearTimeout(t);
++  }
++}
++
++export async function fetchLinkedAccounts(discordAccessToken: string): Promise<LinkedAccount[]> {
++  const data = await orbisSignedFetch("/storefront/linked", {
++    bearerDiscordToken: discordAccessToken,
++    timeoutMs: 6000,
++  });
++  const did = String((data as any)?.discord_id ?? "");
++  const raw = Array.isArray((data as any)?.accounts) ? ((data as any).accounts as any[]) : [];
++
++  return raw
++    .filter((a) => a && typeof a.uuid === "string" && typeof a.ign === "string")
++    .map((a) => ({ uuid: a.uuid, ign: a.ign, discordId: did }));
++}
+diff -ruN /mnt/data/orbis_patch_orig/storefront/src/lib/tebex-client.ts /mnt/data/orbis_patch_final/storefront/src/lib/tebex-client.ts
+--- /mnt/data/orbis_patch_orig/storefront/src/lib/tebex-client.ts	2026-02-18 19:23:28.000000000 +0000
++++ /mnt/data/orbis_patch_final/storefront/src/lib/tebex-client.ts	2026-02-18 22:02:40.823773119 +0000
+@@ -1,7 +1,7 @@
+ "use client";
+ 
+ import { getBasketIdent, setBasketIdent } from "@/lib/cart";
+-import { getIdentity, setIdentity, type OrbisIdentity } from "@/lib/identity";
++import { getIdentity, type OrbisIdentity } from "@/lib/identity";
+ import type { TebexBasket, TebexCategory, TebexListResponse } from "@/lib/tebex-types";
+ 
+ type Basket = { ident: string; links?: { checkout?: string } };
+@@ -18,28 +18,24 @@
+   return res.json() as Promise<T>;
+ }
+ 
+-async function ensureIdentity(): Promise<OrbisIdentity> {
++function requireIdentity(): OrbisIdentity {
+   const existing = getIdentity();
+-  if (existing?.mcUsername) return existing;
++  if (existing?.uuid && existing?.ign) return existing;
+ 
+-  // MVP fallback: prompt minimal identity. Replace with Orbis Cloud session in Phase 2.
+-  const mcUsername = window.prompt("Minecraft username (required for checkout):");
+-  if (!mcUsername) throw new Error("Minecraft username is required.");
+-
+-  const discordId = window.prompt("Discord ID (optional, improves Discord deliverables):") || undefined;
+-  const id = { mcUsername, discordId };
+-  setIdentity(id);
+-  return id;
++  // Storefront-only mode: identity must be selected via /link.
++  const next = encodeURIComponent(window.location.pathname + window.location.search);
++  window.location.href = `/link?next=${next}`;
++  throw new Error("Link required");
+ }
+ 
+ export async function ensureBasket(): Promise<Basket> {
+   const existing = getBasketIdent();
+   if (existing) return { ident: existing };
+ 
+-  const identity = await ensureIdentity();
++  const identity = requireIdentity();
+   const basket = await api<Basket>("/api/tebex/basket", {
+     method: "POST",
+-    body: JSON.stringify(identity),
++    body: JSON.stringify({ uuid: identity.uuid }),
+   });
+ 
+   setBasketIdent(basket.ident);
+@@ -53,20 +49,14 @@
+ export async function fetchListings(): Promise<TebexCategory[]> {
+   const res = await api<TebexListResponse<TebexCategory[]>>("/api/tebex/listings");
+   // Some responses might be raw arrays if proxied differently.
+-  // We normalize to an array either way.
+   // @ts-ignore
+   return Array.isArray(res) ? (res as any) : (res.data ?? []);
+ }
+ 
+ export async function addPackageToBasket(ident: string, packageId: number | string, quantity = 1) {
+-  const identity = await ensureIdentity();
+   return api(`/api/tebex/basket/${encodeURIComponent(ident)}/packages`, {
+     method: "POST",
+-    body: JSON.stringify({
+-      packageId,
+-      quantity,
+-      discordId: identity.discordId,
+-    }),
++    body: JSON.stringify({ packageId, quantity }),
+   });
+ }
+ 

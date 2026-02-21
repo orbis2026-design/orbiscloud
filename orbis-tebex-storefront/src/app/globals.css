@@ -1,0 +1,21 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: 10 12 18;
+  --card: 14 17 26;
+  --text: 241 245 249;
+}
+
+html, body { height: 100%; }
+body {
+  background: rgb(var(--bg));
+  color: rgb(var(--text));
+}
+
+/* Subtle selection, premium feel */
+::selection { background: rgba(56, 189, 248, 0.25); }
+
+/* Prevent the web component from looking “boxed in” by default */
+tebex-checkout { display: block; width: 100%; }

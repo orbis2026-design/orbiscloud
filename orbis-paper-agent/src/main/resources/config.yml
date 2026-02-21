@@ -9,13 +9,22 @@
 #   ORBIS_SERVER_NAME
 #   ORBIS_BOT_URL
 #   ORBIS_SHARED_SECRET
+#   ORBIS_KEY_ID
 
 serverName: survival
 botBaseUrl: "http://127.0.0.1:8765"
 sharedSecret: "CHANGE_ME_TO_MATCH_BOT"
+keyId: "agent-survival"  # must exist in ORBIS_KEYRING_JSON in Orbis Cloud
 
 pollSeconds: 2
 maxActionsPerPoll: 10
+
+# Command throttle: prevents large batches from running in a single tick.
+commandThrottle:
+  enabled: true
+  maxCommandsPerTick: 1
+  maxQueueSize: 200
+  commandTimeoutSeconds: 15
 
 # Optional heartbeat pinger (tries POST /agent/heartbeat if the Cloud implements it).
 # If the endpoint is absent (404), the agent disables it automatically.

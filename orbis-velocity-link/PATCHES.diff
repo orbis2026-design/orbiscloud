@@ -1,0 +1,42 @@
+diff -ruN /mnt/data/orbis_patch_orig/velocity/orbis-velocity-link/src/main/java/net/orbis/OrbisProxyLink.java /mnt/data/orbis_patch_final/velocity/orbis-velocity-link/src/main/java/net/orbis/OrbisProxyLink.java
+--- /mnt/data/orbis_patch_orig/velocity/orbis-velocity-link/src/main/java/net/orbis/OrbisProxyLink.java	2026-02-18 17:58:58.000000000 +0000
++++ /mnt/data/orbis_patch_final/velocity/orbis-velocity-link/src/main/java/net/orbis/OrbisProxyLink.java	2026-02-18 21:56:36.075605834 +0000
+@@ -79,6 +79,7 @@
+ 
+     private String botBaseUrl;
+     private String sharedSecret;
++    private String keyId;
+ 
+     private String hubServer;
+     private String survivalServer;
+@@ -301,6 +302,9 @@
+             botBaseUrl = toml.getString("bot_base_url", "http://127.0.0.1:8765");
+             sharedSecret = toml.getString("shared_secret", "CHANGE_THIS_TO_MATCH_BOT");
+ 
++            keyId = toml.getString("key_id", "proxy");
++            if (keyId == null || keyId.isBlank()) keyId = "proxy";
++
+             hubServer = toml.getString("hub_server", "lobby");
+             survivalServer = toml.getString("survival_server", "survival");
+ 
+@@ -1864,6 +1868,7 @@
+                 .uri(URI.create(botBaseUrl + pathAndQuery))
+                 .timeout(apiTimeout)
+                 .header("User-Agent", "OrbisProxyLink/1.2.0")
++                .header("X-Orbis-KeyId", keyId)
+                 .header(HDR_TS, String.valueOf(ts))
+                 .header(HDR_NONCE, nonce)
+                 .header(HDR_SIG, sig);
+diff -ruN /mnt/data/orbis_patch_orig/velocity/orbis-velocity-link/src/main/resources/config.toml /mnt/data/orbis_patch_final/velocity/orbis-velocity-link/src/main/resources/config.toml
+--- /mnt/data/orbis_patch_orig/velocity/orbis-velocity-link/src/main/resources/config.toml	2026-02-18 17:58:41.000000000 +0000
++++ /mnt/data/orbis_patch_final/velocity/orbis-velocity-link/src/main/resources/config.toml	2026-02-18 21:53:39.459865796 +0000
+@@ -9,6 +9,9 @@
+ # Same secret as API_SHARED_SECRET in your bot .env
+ shared_secret = "CHANGE_THIS_TO_MATCH_BOT"
+ 
++# Auth key id (maps to ORBIS_KEYRING_JSON in Orbis Cloud)
++key_id = "proxy"
++
+ # Server IDs from velocity.toml
+ hub_server = "lobby"
+ survival_server = "survival"

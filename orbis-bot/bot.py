@@ -67,8 +67,23 @@ API_BIND_PORT = int(_env("API_BIND_PORT", "8765"))
 API_SHARED_SECRET = _env("API_SHARED_SECRET")
 ALLOW_LEGACY_SIG = _env("ALLOW_LEGACY_SIG", "false").lower() == "true"  # keep off unless explicitly enabled
 
-SIG_MAX_SKEW_SECONDS = int(_env("SIG_MAX_SKEW_SECONDS", "60"))
-NONCE_TTL_SECONDS = int(_env("NONCE_TTL_SECONDS", "180"))
+# Multi-key auth (recommended): provide ORBIS_KEYRING_JSON to scope clients (proxy/agents/storefront).
+# If REQUIRE_KEY_ID=true, X-Orbis-KeyId is mandatory for Signature v2 requests.
+REQUIRE_KEY_ID = _env("REQUIRE_KEY_ID", "true").lower() == "true"
+ORBIS_KEYRING_JSON = (os.getenv("ORBIS_KEYRING_JSON") or "").strip()
+KEYRING: dict[str, dict[str, Any]] = {}
+if ORBIS_KEYRING_JSON:
+    with contextlib.suppress(Exception):
+        v = json.loads(ORBIS_KEYRING_JSON)
+        if isinstance(v, dict):
+            KEYRING = v
+
+# Tebex: if true, require basket custom.orbis_uuid for fulfillment (recommended when using Orbis storefront).
+TEBEX_REQUIRE_CUSTOM_UUID = _env("TEBEX_REQUIRE_CUSTOM_UUID", "true").lower() == "true"
+
+SIG_MAX_SKEW_SECONDS = int(_env("SIG_MAX_SKEW_SECONDS", "120"))
+NONCE_TTL_SECONDS = int(_env("NONCE_TTL_SECONDS", "600"))
+NONCE_DB_MODE = _env("NONCE_DB_MODE", "buffered").strip().lower()  # off|buffered|full
 
 DB_PATH = _env("DB_PATH", r"C:\orbis-bot\orbis.db")
 
@@ -467,6 +482,16 @@ async def process_tebex_event(event_id: str, payload: dict[str, Any]) -> None:
         et = str(payload.get("type") or "")
         subj = payload.get("subject") if isinstance(payload.get("subject"), dict) else {}
         if et == "payment.completed":
+            # Storefront-only enforcement: require basket custom.orbis_uuid.
+            # This prevents spoofed identities from classic Tebex store checkouts.
+            payment_custom = _tebex_pick_custom(subj)
+            custom_uuid = _tebex_custom_uuid(payment_custom)
+            if TEBEX_REQUIRE_CUSTOM_UUID and not custom_uuid:
+                await tebex_event_update(event_id, "rejected", "missing custom.orbis_uuid")
+                await tebex_fulfillment_add(event_id, None, None, None, None, None, "rejected", "missing custom.orbis_uuid")
+                await log_tebex(f"⛔ Tebex: payment.completed `{event_id}` rejected (missing custom.orbis_uuid)")
+                return
+
             await process_tebex_payment_completed(event_id, subj)
             await tebex_event_update(event_id, "processed", "payment.completed")
             return
@@ -488,6 +513,85 @@ def _tebex_pick_ign(payment: dict[str, Any], product: dict[str, Any]) -> str | N
         return ign or None
     except Exception:
         return None
+
+
+def _tebex_pick_custom(payment: dict[str, Any], product: dict[str, Any] | None = None) -> dict[str, Any]:
+    """
+    Best-effort extraction of basket-level custom fields.
+
+    Orbis storefront sets:
+      custom.orbis_uuid
+      custom.orbis_discord_id
+      custom.orbis_ign
+
+    Tebex payload shapes can vary between classic webstore and headless baskets.
+    We search common locations (payment root, basket/order/customer, and per-product).
+    """
+
+    def _as_dict(x: Any) -> dict[str, Any] | None:
+        return x if isinstance(x, dict) else None
+
+    cand_paths: list[dict[str, Any] | None] = [
+        _as_dict(payment.get("custom")),
+        _as_dict((_as_dict(payment.get("basket")) or {}).get("custom")),
+        _as_dict((_as_dict(payment.get("order")) or {}).get("custom")),
+        _as_dict((_as_dict(payment.get("transaction")) or {}).get("custom")),
+        _as_dict((_as_dict(payment.get("customer")) or {}).get("custom")),
+        _as_dict((_as_dict(payment.get("data")) or {}).get("custom")),
+        _as_dict((_as_dict(payment.get("payload")) or {}).get("custom")),
+    ]
+
+    if isinstance(product, dict):
+        cand_paths.extend([
+            _as_dict(product.get("custom")),
+            _as_dict((_as_dict(product.get("basket")) or {}).get("custom")),
+            _as_dict((_as_dict(product.get("order")) or {}).get("custom")),
+        ])
+
+    for cand in cand_paths:
+        if isinstance(cand, dict) and cand:
+            return cand
+
+    # As a last resort, scan shallowly for any dict containing "orbis_uuid"
+    # (avoid full recursion to keep runtime bounded).
+    for k in ("basket", "order", "transaction", "customer", "data", "payload"):
+        d = _as_dict(payment.get(k))
+        if not d:
+            continue
+        for kk, vv in d.items():
+            if isinstance(vv, dict) and ("orbis_uuid" in vv or "orbis_discord_id" in vv or "orbis_ign" in vv):
+                return vv
+
+    return {}
+
+def _tebex_custom_uuid(custom: dict[str, Any]) -> str | None:
+    for k in ("orbis_uuid", "uuid", "player_uuid", "mc_uuid"):
+        v = str(custom.get(k) or "").strip()
+        if v:
+            u = normalize_uuid(v)
+            if is_uuid(u):
+                return u
+    return None
+
+def _tebex_custom_discord_id(custom: dict[str, Any]) -> int | None:
+    for k in ("orbis_discord_id", "discord_id", "discordId"):
+        v = custom.get(k)
+        if v is None:
+            continue
+        s = str(v).strip()
+        if s.isdigit():
+            try:
+                return int(s)
+            except Exception:
+                return None
+    return None
+
+def _tebex_custom_ign(custom: dict[str, Any]) -> str | None:
+    for k in ("orbis_ign", "ign", "username", "mc_username"):
+        v = str(custom.get(k) or "").strip()
+        if v:
+            return validate_ign(v) or None
+    return None
 
 def _tebex_product_cfg(product_id: int | None, product_name: str | None) -> dict[str, Any] | None:
     prods = TEBEX_MAP.get("products") if isinstance(TEBEX_MAP.get("products"), dict) else {}
@@ -557,6 +661,12 @@ async def process_tebex_payment_completed(event_id: str, payment: dict[str, Any]
         await log_tebex(f"🧾 Tebex: payment.completed `{event_id}` (no products?)")
         return
 
+    # Basket-level custom fields (preferred for secure fulfillment)
+    payment_custom = _tebex_pick_custom(payment)
+    custom_uuid = _tebex_custom_uuid(payment_custom)
+    custom_discord_id = _tebex_custom_discord_id(payment_custom)
+    custom_ign = _tebex_custom_ign(payment_custom)
+
     for prod in products:
         if not isinstance(prod, dict):
             continue
@@ -570,19 +680,42 @@ async def process_tebex_payment_completed(event_id: str, payment: dict[str, Any]
         cfg = _tebex_product_cfg(product_id, product_name)
         if not cfg:
             await tebex_fulfillment_add(event_id, product_id, product_name, ign, None, None, "ignored", "no mapping")
-            continue
-
-        # Resolve UUID (best-effort)
-        uuid = None
-        if ign:
+            continue        # Resolve identity (secure-first):
+        # 1) prefer basket custom.orbis_uuid (set by Orbis storefront)
+        # 2) fallback to IGN -> UUID lookup (legacy)
+        uuid = custom_uuid or None
+        if not uuid:
+            # Try per-product custom as well (edge cases)
+            prod_custom = _tebex_pick_custom(payment, prod)
+            uuid = _tebex_custom_uuid(prod_custom) or None
+        if not uuid and ign:
             _nm, _uuid, _src = await mc_lookup_name(ign)
             uuid = _uuid
 
-        discord_id = None
+        if TEBEX_REQUIRE_CUSTOM_UUID and not custom_uuid:
+            # If you're using the Orbis storefront, missing custom UUID usually means spoofable identity.
+            # Fail safely for mapped products.
+            await tebex_fulfillment_add(event_id, product_id, product_name, ign, uuid, None, "error", "missing custom.orbis_uuid")
+            continue
+
+        # Prefer custom IGN if present (helps with logs/placeholder rendering)
+        if custom_ign and not ign:
+            ign = custom_ign
+
+        # Resolve linked Discord ID from DB (authoritative)
+        db_discord_id = None
         if uuid:
             row = await db_fetchone("SELECT discord_id FROM access WHERE uuid=? AND linked=1", (uuid,))
             if row:
-                discord_id = int(row["discord_id"]) if row["discord_id"] else None
+                db_discord_id = int(row["discord_id"]) if row["discord_id"] else None
+
+        # If storefront provided a discord id, require it to match the linked record (if any).
+        discord_id = db_discord_id
+        if custom_discord_id is not None:
+            if db_discord_id is not None and int(custom_discord_id) != int(db_discord_id):
+                await tebex_fulfillment_add(event_id, product_id, product_name, ign, uuid, db_discord_id, "error", "discord_id mismatch vs linked record")
+                continue
+            discord_id = int(custom_discord_id)
 
         roles_add = [int(x) for x in (cfg.get("roles_add") or []) if str(x).isdigit()]
         roles_remove = [int(x) for x in (cfg.get("roles_remove") or []) if str(x).isdigit()]
@@ -873,6 +1006,30 @@ async def db_init() -> None:
     # ----------------------------
     # Minimal schema migrations
     # ----------------------------
+
+    # server_policies schema upgrades (safe to run each boot)
+    try:
+        cols = await db_fetchall("PRAGMA table_info(server_policies)")
+        scolnames = {c["name"] for c in cols}
+        if "requires_link" not in scolnames:
+            await DB.execute("ALTER TABLE server_policies ADD COLUMN requires_link INTEGER NOT NULL DEFAULT 0")
+            await DB.commit()
+        if "requires_access" not in scolnames:
+            await DB.execute("ALTER TABLE server_policies ADD COLUMN requires_access INTEGER NOT NULL DEFAULT 0")
+            await DB.commit()
+        if "grant_on_link" not in scolnames:
+            await DB.execute("ALTER TABLE server_policies ADD COLUMN grant_on_link INTEGER NOT NULL DEFAULT 0")
+            await DB.commit()
+        if "maintenance" not in scolnames:
+            await DB.execute("ALTER TABLE server_policies ADD COLUMN maintenance INTEGER NOT NULL DEFAULT 0")
+            await DB.commit()
+        if "updated_at" not in scolnames:
+            await DB.execute("ALTER TABLE server_policies ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0")
+            await DB.commit()
+    except sqlite3.OperationalError:
+        # If the server_policies table doesn't exist yet, ignore.
+        pass
+
     # Older dev DBs may have an 'actions' table without the 'server' column.
     # We add it in-place so index creation and new queue semantics work.
     try:
@@ -1114,12 +1271,143 @@ async def ensure_default_policies() -> None:
     )
     await DB.commit()
 # ============================================================
+# Safety: rate limiting (per keyId)
+# ============================================================
+
+class _TokenBucket:
+    __slots__ = ("rate", "burst", "tokens", "last")
+
+    def __init__(self, rate: float, burst: float):
+        self.rate = float(max(0.001, rate))
+        self.burst = float(max(1.0, burst))
+        self.tokens = self.burst
+        self.last = now_ts()
+
+    def allow(self, cost: float = 1.0) -> bool:
+        now = now_ts()
+        dt = max(0, now - self.last)
+        self.last = now
+        self.tokens = min(self.burst, self.tokens + dt * self.rate)
+        if self.tokens >= cost:
+            self.tokens -= cost
+            return True
+        return False
+
+_RATE_LOCK = asyncio.Lock()
+_RATE_BUCKETS: dict[str, _TokenBucket] = {}
+
+def _rl_key(key_id: str, bucket: str) -> str:
+    return f"{key_id}:{bucket}"
+
+async def rate_limit_allow(key_id: str, bucket: str, *, rate: float, burst: float, cost: float = 1.0) -> bool:
+    k = _rl_key(key_id, bucket)
+    async with _RATE_LOCK:
+        b = _RATE_BUCKETS.get(k)
+        if b is None or b.rate != float(rate) or b.burst != float(burst):
+            b = _TokenBucket(rate, burst)
+            _RATE_BUCKETS[k] = b
+        return b.allow(cost)
+
+async def enforce_rate_limits(request: Request) -> None:
+    # Identify caller
+    key_id = getattr(request.state, "orbis_key_id", "legacy")
+    path = request.url.path or "/"
+
+    # Default bucket
+    rate, burst, bucket = 10.0, 30.0, "default"
+
+    if path.startswith("/access/") or path.startswith("/access/survival/") or path.startswith("/access/check"):
+        bucket = "access"
+        if key_id.startswith("proxy"):
+            rate, burst = 10.0, 30.0
+        else:
+            rate, burst = 3.0, 10.0
+
+    elif path.startswith("/linkcode/status/"):
+        bucket = "linkstatus"
+        # Global cap per keyId (proxy may legitimately poll for many users at once)
+        if key_id.startswith("proxy"):
+            rate, burst = 60.0, 200.0
+        else:
+            rate, burst = 10.0, 30.0
+
+        # Per-uuid cap (prevents a single user from spamming)
+        m = re.search(r"/linkcode/status/([0-9a-fA-F\-]{32,36})", path)
+        if m:
+            u = normalize_uuid(m.group(1))
+            if u:
+                per_bucket = f"linkstatus:{u}"
+                ok = await rate_limit_allow(key_id, per_bucket, rate=0.5, burst=3.0)  # 1 per 2s
+                if not ok:
+                    raise HTTPException(429, "Rate limited (link status)")
+
+
+
+    elif path.startswith("/linkcode/create"):
+
+        bucket = "linkcreate"
+        rate, burst = 2.0, 6.0
+
+    elif path.startswith("/actions/poll/"):
+        bucket = "actionpoll"
+        rate, burst = 0.6, 3.0
+
+    elif path.startswith("/actions/ack"):
+        bucket = "actionack"
+        rate, burst = 20.0, 60.0
+
+    elif path.startswith("/player/session"):
+        bucket = "session"
+        rate, burst = 5.0, 20.0
+
+    elif path.startswith("/social/"):
+        bucket = "social"
+        rate, burst = 5.0, 15.0
+
+    elif path.startswith("/storefront/"):
+        bucket = "storefront"
+        rate, burst = 5.0, 15.0
+
+    ok = await rate_limit_allow(key_id, bucket, rate=rate, burst=burst)
+    if not ok:
+        raise HTTPException(429, "Rate limited")
+
+# ============================================================
 # Security: signature + anti-replay
 # ============================================================
 
 
 
 # In-memory nonce cache (DB writes per request do not scale). Reset on restart is acceptable with a tight skew window.
+# DB write buffering for nonces (reduces commit pressure). Best-effort persistence.
+_NONCE_DB_QUEUE: "asyncio.Queue[tuple[str, int]]" = asyncio.Queue(maxsize=50000)
+
+async def nonce_db_writer() -> None:
+    """Flush nonce persistence writes in batches to reduce SQLite commit overhead."""
+    if DB is None:
+        return
+    while True:
+        batch: list[tuple[str, int]] = []
+        try:
+            item = await _NONCE_DB_QUEUE.get()
+            batch.append(item)
+            for _ in range(499):
+                try:
+                    batch.append(_NONCE_DB_QUEUE.get_nowait())
+                except Exception:
+                    break
+            with contextlib.suppress(Exception):
+                await DB.executemany("INSERT OR REPLACE INTO nonces(nonce, expires_at) VALUES (?,?)", batch)
+                await DB.commit()
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            await asyncio.sleep(0.2)
+        finally:
+            with contextlib.suppress(Exception):
+                for _ in range(len(batch)):
+                    _NONCE_DB_QUEUE.task_done()
+
 _NONCE_CACHE: dict[str, int] = {}
 _NONCE_LOCK = asyncio.Lock()
 _LAST_NONCE_DB_PRUNE = 0
@@ -1151,7 +1439,17 @@ async def _prune_nonces() -> None:
         await DB.commit()
 
 async def _nonce_seen(nonce: str) -> bool:
-    """Return True if nonce was already used (replay)."""
+    """Return True if nonce was already used (replay).
+
+    Strategy:
+      - Memory is authoritative for replay detection (fast, no DB contention).
+      - DB persistence is best-effort (useful across restarts, but not required for correctness in a single-process deployment).
+
+    Modes:
+      - NONCE_DB_MODE=off       -> memory only (fastest)
+      - NONCE_DB_MODE=buffered  -> memory + queued DB writes (default)
+      - NONCE_DB_MODE=full      -> strict DB-claim per request (slowest, strictest across restarts)
+    """
     global _LAST_NONCE_DB_PRUNE
     if not nonce or len(nonce) > 128:
         return True
@@ -1159,16 +1457,34 @@ async def _nonce_seen(nonce: str) -> bool:
     now = now_ts()
     exp = now + NONCE_TTL_SECONDS
 
-    # DB-backed claim for full anti-replay across restarts.
-    # (Memory cache alone would reset on restart.)
-    if DB is not None:
-        # Occasional cleanup of expired nonces
-        if now - _LAST_NONCE_DB_PRUNE >= 300:
-            _LAST_NONCE_DB_PRUNE = now
-            with contextlib.suppress(Exception):
-                await DB.execute("DELETE FROM nonces WHERE expires_at < ?", (now,))
-                await DB.commit()
+    # Memory authoritative check
+    async with _NONCE_LOCK:
+        old = _NONCE_CACHE.get(nonce)
+        if old and old >= now:
+            return True
+        _NONCE_CACHE[nonce] = exp
 
+        # Hard cap (defensive): prevent unbounded memory growth.
+        if len(_NONCE_CACHE) > 20000:
+            for n in list(_NONCE_CACHE.keys())[:5000]:
+                _NONCE_CACHE.pop(n, None)
+
+    if DB is None:
+        return False
+
+    mode = (NONCE_DB_MODE or "buffered").lower()
+
+    # Periodic prune
+    if now - _LAST_NONCE_DB_PRUNE >= 300:
+        _LAST_NONCE_DB_PRUNE = now
+        with contextlib.suppress(Exception):
+            await DB.execute("DELETE FROM nonces WHERE expires_at < ?", (now,))
+            await DB.commit()
+
+    if mode == "off":
+        return False
+
+    if mode == "full":
         try:
             cur = await DB.execute(
                 """INSERT INTO nonces(nonce, expires_at) VALUES (?, ?)
@@ -1177,19 +1493,17 @@ async def _nonce_seen(nonce: str) -> bool:
                 (nonce, exp, now),
             )
             await DB.commit()
-            # rowcount==0 means conflict with a non-expired nonce => replay
             if cur.rowcount == 0:
                 return True
         except Exception:
-            # Fail closed if DB is unhappy
             return True
+        return False
 
-    # Fast memory cache (optional, reduces DB churn on obvious repeats)
-    async with _NONCE_LOCK:
-        old = _NONCE_CACHE.get(nonce)
-        if old and old >= now:
-            return True
-        _NONCE_CACHE[nonce] = exp
+    # Buffered: enqueue write and return (memory already prevents replay in-process).
+    try:
+        _NONCE_DB_QUEUE.put_nowait((nonce, exp))
+    except Exception:
+        pass
 
     return False
 
@@ -1201,6 +1515,45 @@ def _canonical_path(request: Request) -> str:
     return path
 
 async def verify_sig_v2(request: Request, body: bytes) -> None:
+    """
+    Signature v2 (anti-replay).
+
+    Required headers:
+      - X-Orbis-Ts (unix seconds)
+      - X-Orbis-Nonce (unique per request)
+      - X-Orbis-Sig (HMAC-SHA256 hex)
+      - X-Orbis-KeyId (recommended; required if REQUIRE_KEY_ID=true)
+
+    Canonical string:
+      ts.nonce.METHOD.pathAndQuery.sha256(bodyBytes)
+    """
+    key_id = (request.headers.get("X-Orbis-KeyId") or "").strip()
+    if REQUIRE_KEY_ID and not key_id:
+        raise HTTPException(401, "Missing X-Orbis-KeyId")
+
+    # Select secret + policy from keyring (fallback to legacy shared secret if allowed).
+    secret = API_SHARED_SECRET
+    scopes: set[str] = {"*"}  # legacy = full access
+    allowed_servers: set[str] = set()
+    if key_id:
+        k = KEYRING.get(key_id)
+        if not isinstance(k, dict):
+            raise HTTPException(401, "Unknown X-Orbis-KeyId")
+        s = str(k.get("secret") or "").strip()
+        if not s:
+            raise HTTPException(401, "KeyId missing secret")
+        secret = s
+        sc = k.get("scopes")
+        if isinstance(sc, list) and sc:
+            scopes = {str(x) for x in sc if str(x).strip()}
+        sv = k.get("servers")
+        if isinstance(sv, list) and sv:
+            allowed_servers = {normalize_server(str(x)) for x in sv if normalize_server(str(x))}
+    # Persist auth context on the request for downstream scope checks.
+    request.state.orbis_key_id = key_id or "legacy"
+    request.state.orbis_scopes = scopes
+    request.state.orbis_allowed_servers = allowed_servers
+
     ts_s = request.headers.get("X-Orbis-Ts")
     nonce = request.headers.get("X-Orbis-Nonce")
     sig = request.headers.get("X-Orbis-Sig")
@@ -1221,13 +1574,59 @@ async def verify_sig_v2(request: Request, body: bytes) -> None:
 
     body_hash = sha256_hex(body or b"")
     canon = f"{ts}.{nonce}.{request.method.upper()}.{_canonical_path(request)}.{body_hash}"
-    expected = hmac_hex(API_SHARED_SECRET, canon)
+    expected = hmac_hex(secret, canon)
     if not secrets.compare_digest(expected, sig.lower()):
         raise HTTPException(401, "Bad signature")
+
+
+def _scope_allows(scopes: set[str], needed: str) -> bool:
+    if "*" in scopes:
+        return True
+    if needed in scopes:
+        return True
+    # prefix wildcards: "access:*"
+    prefix = needed.split(":", 1)[0] + ":*"
+    return prefix in scopes
+
+
+def require_scope(request: Request, needed: str) -> None:
+    scopes = getattr(request.state, "orbis_scopes", {"*"})
+    if not isinstance(scopes, set):
+        scopes = set(scopes) if scopes else {"*"}
+    if not _scope_allows(scopes, needed):
+        raise HTTPException(403, f"Insufficient scope ({needed})")
+
+
+def require_server_binding(request: Request, server: str) -> None:
+    allowed = getattr(request.state, "orbis_allowed_servers", set())
+    if not isinstance(allowed, set):
+        allowed = set(allowed) if allowed else set()
+    if allowed:
+        s = normalize_server(server)
+        if not s or s not in allowed:
+            raise HTTPException(403, "Key not allowed for this server")
+
+
+async def require_auth(request: Request, body: bytes, *, scope: str | None = None, server: str | None = None) -> None:
+    # Signature v2 is preferred.
+    if request.headers.get("X-Orbis-Ts"):
+        await verify_sig_v2(request, body)
+    else:
+        await verify_sig_legacy(request, body)
+
+    if scope:
+        require_scope(request, scope)
+    if server:
+        require_server_binding(request, server)
 
 async def verify_sig_legacy(request: Request, body: bytes) -> None:
     if not ALLOW_LEGACY_SIG:
         raise HTTPException(401, "Legacy signatures disabled")
+
+    # Legacy signatures have no KeyId/scopes. Treat as full access (or disable via ALLOW_LEGACY_SIG).
+    request.state.orbis_key_id = "legacy"
+    request.state.orbis_scopes = {"*"}
+    request.state.orbis_allowed_servers = set()
 
     sig = request.headers.get("X-Orbis-Sig")
     if not sig:
@@ -1250,12 +1649,6 @@ async def verify_sig_legacy(request: Request, body: bytes) -> None:
     expected = hmac_hex(API_SHARED_SECRET, candidate)
     if not secrets.compare_digest(expected, sig.lower()):
         raise HTTPException(401, "Bad legacy signature")
-
-async def require_auth(request: Request, body: bytes) -> None:
-    if request.headers.get("X-Orbis-Ts"):
-        await verify_sig_v2(request, body)
-    else:
-        await verify_sig_legacy(request, body)
 
 
 # ============================================================
@@ -4907,6 +5300,12 @@ async def security_middleware(request: Request, call_next):
     except Exception:
         return JSONResponse({"detail": "Unauthorized"}, status_code=401)
 
+    # Per-keyId rate limiting (prevents stampedes and runaway loops)
+    try:
+        await enforce_rate_limits(request)
+    except HTTPException as e:
+        return JSONResponse({"detail": str(e.detail)}, status_code=e.status_code)
+
     request._body = body
     return await call_next(request)
 
@@ -4915,7 +5314,9 @@ async def health():
     return {"ok": True, "ts": now_ts()}
 
 @api.get("/access/{server}/{uuid}")
-async def get_access(server: str, uuid: str):
+async def get_access(request: Request, server: str, uuid: str):
+    require_scope(request, "access:read")
+    require_server_binding(request, server)
     s = normalize_server(server)
     u = normalize_uuid(uuid)
     if not s or not is_uuid(u):
@@ -4929,8 +5330,10 @@ async def get_access(server: str, uuid: str):
 
 @api.post("/access/check")
 async def post_access_check(request: Request):
+    require_scope(request, "access:check")
     body = await request.json()
     s = normalize_server(str(body.get("server", "")))
+    require_server_binding(request, s)
     u = normalize_uuid(str(body.get("uuid", "")))
     if not s or not is_uuid(u):
         raise HTTPException(400, "Invalid server or uuid")
@@ -4943,7 +5346,9 @@ async def post_access_check(request: Request):
 
 # Legacy endpoint (Velocity default)
 @api.get("/access/survival/{uuid}")
-async def get_survival_access(uuid: str):
+async def get_survival_access(request: Request, uuid: str):
+    require_scope(request, "access:read")
+    require_server_binding(request, "survival")
     u = normalize_uuid(uuid)
     pol = await get_policy('survival')
     base_allowed = await server_allowed(u, 'survival')
@@ -4961,8 +5366,10 @@ async def maintenance_mode_api(request: Request):
       - Velocity proxy (/maintenance in-game)
       - other trusted clients with API_SHARED_SECRET
     """
+    require_scope(request, "maintenance:write")
     body = await request.json()
     s = normalize_server(str(body.get("server", "")))
+    require_server_binding(request, s)
     mode = str(body.get("mode", "status")).strip().lower()
     actor_uuid = str(body.get("actor_uuid") or body.get("uuid") or "").strip()
     reason = str(body.get("reason") or "").strip()
@@ -4998,8 +5405,10 @@ async def maintenance_mode_api(request: Request):
 @api.post("/agent/heartbeat")
 async def agent_heartbeat(request: Request):
     """Optional Paper Agent heartbeat (feature-detected by agent; safe to ignore)."""
+    require_scope(request, "agent:heartbeat")
     body = await request.json()
     s = normalize_server(str(body.get("server", "")))
+    require_server_binding(request, s)
     ts = int(body.get("ts") or now_ts())
     version = str(body.get("version") or "").strip()
     caps = body.get("capabilities") or []
@@ -5051,6 +5460,7 @@ async def agent_heartbeat(request: Request):
 
 @api.post("/linkcode/create")
 async def post_linkcode_create(request: Request):
+    require_scope(request, "linkcode:create")
     body = await request.json()
     uuid = normalize_uuid(str(body.get("uuid", "")))
     ign = body.get("ign")
@@ -5060,11 +5470,14 @@ async def post_linkcode_create(request: Request):
     return {"uuid": uuid, "code": code, "expires_in_seconds": 600}
 
 @api.get("/linkcode/status/{uuid}")
-async def get_link_status(uuid: str):
+async def get_link_status(request: Request, uuid: str):
+    require_scope(request, "linkcode:status")
     return await linked_status(uuid)
 
 @api.get("/actions/poll/{server}")
 async def actions_poll(request: Request, server: str, limit: int = ACTION_POLL_DEFAULT_LIMIT):
+    require_scope(request, "actions:poll")
+    require_server_binding(request, server)
     server = server.strip().lower()
     limit = max(1, min(int(limit), 50))
 
@@ -5090,6 +5503,7 @@ async def actions_poll(request: Request, server: str, limit: int = ACTION_POLL_D
 
 @api.post("/actions/ack")
 async def actions_ack(request: Request):
+    require_scope(request, "actions:ack")
     body = await request.json()
     action_id = int(body.get("id", 0))
     ok = bool(body.get("ok", False))
@@ -5097,6 +5511,13 @@ async def actions_ack(request: Request):
     res = body.get("result")
     if not action_id:
         raise HTTPException(400, "Missing id")
+
+    # Enforce server-bound keys: only allow ACK for allowed servers.
+    row = await db_fetchone("SELECT server FROM actions WHERE id=?", (action_id,))
+    if not row:
+        raise HTTPException(404, "Unknown id")
+    require_server_binding(request, str(row["server"]))
+
     await ack_action(
         action_id,
         ok=ok,
@@ -5648,8 +6069,8 @@ async def rewards_trigger_on_session(uuid: str, ign: str | None, server: str) ->
 
 @api.post("/player/session")
 async def api_player_session(request: Request):
+    require_scope(request, "player:session")
     body = await request.body()
-    await require_auth(request, body)
     try:
         j = json.loads(body.decode("utf-8"))
         if not isinstance(j, dict):
@@ -5663,6 +6084,8 @@ async def api_player_session(request: Request):
 
     ign = (str(j.get("ign") or "")).strip() or None
     server = (str(j.get("server") or "")).strip() or None
+    if server:
+        require_server_binding(request, server)
     state = (str(j.get("state") or "online")).strip().lower()
     if state not in ("online", "offline"):
         state = "online"
@@ -5678,8 +6101,8 @@ async def api_player_session(request: Request):
 
 @api.get("/mc/uuid/{name}")
 async def api_mc_uuid(name: str, request: Request):
+    require_scope(request, "mc:lookup")
     body = await request.body()
-    await require_auth(request, body)
     name = (name or "").strip()
     if not name or len(name) > 16:
         raise HTTPException(400, "Bad name")
@@ -5688,8 +6111,8 @@ async def api_mc_uuid(name: str, request: Request):
 
 @api.get("/mc/name/{uuid}")
 async def api_mc_name(uuid: str, request: Request):
+    require_scope(request, "mc:lookup")
     body = await request.body()
-    await require_auth(request, body)
     u = normalize_uuid(str(uuid or ""))
     if not is_uuid(u):
         raise HTTPException(400, "Bad uuid")
@@ -5698,8 +6121,8 @@ async def api_mc_name(uuid: str, request: Request):
 
 @api.get("/social/friends/{uuid}")
 async def api_social_friends(uuid: str, request: Request):
+    require_scope(request, "social:read")
     body = await request.body()
-    await require_auth(request, body)
     u = normalize_uuid(str(uuid or ""))
     if not is_uuid(u):
         raise HTTPException(400, "Bad uuid")
@@ -5709,8 +6132,8 @@ async def api_social_friends(uuid: str, request: Request):
 
 @api.post("/social/friends/request")
 async def api_social_friends_request(request: Request):
+    require_scope(request, "social:write")
     body = await request.body()
-    await require_auth(request, body)
     try:
         j = json.loads(body.decode("utf-8"))
     except Exception:
@@ -5724,8 +6147,8 @@ async def api_social_friends_request(request: Request):
 
 @api.post("/social/friends/respond")
 async def api_social_friends_respond(request: Request):
+    require_scope(request, "social:write")
     body = await request.body()
-    await require_auth(request, body)
     try:
         j = json.loads(body.decode("utf-8"))
     except Exception:
@@ -5740,8 +6163,8 @@ async def api_social_friends_respond(request: Request):
 
 @api.post("/social/friends/block")
 async def api_social_friends_block(request: Request):
+    require_scope(request, "social:write")
     body = await request.body()
-    await require_auth(request, body)
     try:
         j = json.loads(body.decode("utf-8"))
     except Exception:
@@ -5756,8 +6179,8 @@ async def api_social_friends_block(request: Request):
 
 @api.post("/social/friends/remove")
 async def api_social_friends_remove(request: Request):
+    require_scope(request, "social:write")
     body = await request.body()
-    await require_auth(request, body)
     try:
         j = json.loads(body.decode("utf-8"))
     except Exception:
@@ -5771,8 +6194,8 @@ async def api_social_friends_remove(request: Request):
 
 @api.get("/social/party/{uuid}")
 async def api_social_party(uuid: str, request: Request):
+    require_scope(request, "social:read")
     body = await request.body()
-    await require_auth(request, body)
     u = normalize_uuid(str(uuid or ""))
     if not is_uuid(u):
         raise HTTPException(400, "Bad uuid")
@@ -5785,8 +6208,8 @@ async def api_social_party(uuid: str, request: Request):
 
 @api.get("/social/party/invites/{uuid}")
 async def api_social_party_invites(uuid: str, request: Request):
+    require_scope(request, "social:read")
     body = await request.body()
-    await require_auth(request, body)
     u = normalize_uuid(str(uuid or ""))
     if not is_uuid(u):
         raise HTTPException(400, "Bad uuid")
@@ -5796,8 +6219,8 @@ async def api_social_party_invites(uuid: str, request: Request):
 
 @api.post("/social/party/create")
 async def api_social_party_create(request: Request):
+    require_scope(request, "social:write")
     body = await request.body()
-    await require_auth(request, body)
     j = json.loads(body.decode("utf-8"))
     uuid = normalize_uuid(str(j.get("uuid") or ""))
     if not is_uuid(uuid):
@@ -5810,8 +6233,8 @@ async def api_social_party_create(request: Request):
 
 @api.post("/social/party/invite")
 async def api_social_party_invite(request: Request):
+    require_scope(request, "social:write")
     body = await request.body()
-    await require_auth(request, body)
     j = json.loads(body.decode("utf-8"))
     uuid = normalize_uuid(str(j.get("uuid") or ""))
     target = normalize_uuid(str(j.get("target_uuid") or ""))
@@ -5824,8 +6247,8 @@ async def api_social_party_invite(request: Request):
 
 @api.post("/social/party/respond")
 async def api_social_party_respond(request: Request):
+    require_scope(request, "social:write")
     body = await request.body()
-    await require_auth(request, body)
     j = json.loads(body.decode("utf-8"))
     uuid = normalize_uuid(str(j.get("uuid") or ""))
     party_id = str(j.get("party_id") or "").strip()
@@ -5839,8 +6262,8 @@ async def api_social_party_respond(request: Request):
 
 @api.post("/social/party/leave")
 async def api_social_party_leave(request: Request):
+    require_scope(request, "social:write")
     body = await request.body()
-    await require_auth(request, body)
     j = json.loads(body.decode("utf-8"))
     uuid = normalize_uuid(str(j.get("uuid") or ""))
     if not is_uuid(uuid):
@@ -5849,6 +6272,110 @@ async def api_social_party_leave(request: Request):
         return {"ok": True, "enabled": False}
     ok, status = await party_leave(uuid)
     return {"ok": ok, "status": status}
+
+
+
+@api.get("/storefront/linked")
+async def api_storefront_linked(request: Request):
+    """
+    Storefront helper: given a Discord OAuth access token, return linked Minecraft accounts.
+
+    Callers must:
+      - be Orbis-signed (Signature v2) and scoped: storefront:linked
+      - include Authorization: Bearer <discord_oauth_access_token>
+    """
+    require_scope(request, "storefront:linked")
+
+    auth = (request.headers.get("authorization") or "").strip()
+    if not auth.lower().startswith("bearer "):
+        raise HTTPException(401, "Missing Authorization Bearer token")
+    token = auth.split(" ", 1)[1].strip()
+    if not token:
+        raise HTTPException(401, "Missing Authorization token")
+
+    # Validate token with Discord and read user id.
+    if HTTP is None:
+        raise HTTPException(500, "HTTP client not ready")
+
+    r = await HTTP.get("https://discord.com/api/v10/users/@me", headers={"Authorization": f"Bearer {token}"})
+    if r.status_code != 200:
+        raise HTTPException(401, "Invalid Discord token")
+    me = r.json() if isinstance(r.json(), dict) else {}
+    did = str(me.get("id") or "").strip()
+    if not did.isdigit():
+        raise HTTPException(401, "Invalid Discord identity")
+    discord_id = int(did)
+
+    rows = await db_fetchall(
+        "SELECT uuid, ign, survival_access FROM access WHERE discord_id=? AND linked=1 ORDER BY ign COLLATE NOCASE",
+        (discord_id,),
+    )
+    accounts = []
+    for row in rows or []:
+        accounts.append(
+            {
+                "uuid": str(row["uuid"]),
+                "ign": str(row["ign"]),
+                "survival_access": bool(row["survival_access"]),
+            }
+        )
+    return {"ok": True, "discord_id": discord_id, "accounts": accounts}
+
+
+@api.get("/status/summary")
+async def api_status_summary(request: Request):
+    """
+    Machine-friendly status summary for the Orbis storefront and dashboards.
+
+    Callers must be Orbis-signed (Signature v2) and scoped: status:read
+    """
+    require_scope(request, "status:read")
+
+    now = now_ts()
+    servers = await get_status_servers()
+    out = []
+    for s in servers:
+        pol = await get_policy(s)
+        maint = bool(pol.get("maintenance"))
+        hb = await db_fetchone("SELECT last_seen FROM server_heartbeats WHERE server=?", (s,))
+        last_seen = int(hb["last_seen"]) if hb and hb["last_seen"] else 0
+        age = (now - last_seen) if last_seen else None
+
+        metrics = SERVER_METRICS.get(s) or {}
+        tps = float(metrics.get("tps") or 0) if str(metrics.get("tps") or "").replace(".", "", 1).isdigit() else None
+        mspt = float(metrics.get("mspt") or 0) if str(metrics.get("mspt") or "").replace(".", "", 1).isdigit() else None
+        online = metrics.get("players_online") or metrics.get("online")
+        maxp = metrics.get("players_max") or metrics.get("max")
+        ver = metrics.get("version")
+
+        state = "offline"
+        if maint:
+            state = "maintenance"
+        elif last_seen and age is not None and age <= STATUS_UP_SECONDS:
+            degraded = False
+            if tps is not None and tps < STATUS_TPS_WARN:
+                degraded = True
+            if mspt is not None and mspt > STATUS_MSPT_WARN:
+                degraded = True
+            state = "degraded" if degraded else "online"
+
+        out.append(
+            {
+                "server": s,
+                "state": state,
+                "maintenance": maint,
+                "last_seen": last_seen,
+                "age_seconds": age,
+                "tps": tps,
+                "mspt": mspt,
+                "players_online": online,
+                "players_max": maxp,
+                "version": ver,
+            }
+        )
+
+    return {"ok": True, "ts": now, "servers": out}
+
 
 
 @api.on_event("shutdown")
@@ -5877,6 +6404,10 @@ async def main():
     await db_init_social()
     reload_social_configs()
     HTTP = httpx.AsyncClient(timeout=5.0)
+
+    # Best-effort DB persistence for nonces (buffered)
+    if (NONCE_DB_MODE or 'buffered').lower() != 'off':
+        asyncio.create_task(nonce_db_writer())
 
     asyncio.create_task(audit_worker())
     asyncio.create_task(giveaway_watcher())

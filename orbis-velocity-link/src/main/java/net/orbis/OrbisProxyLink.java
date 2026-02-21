@@ -11,8 +11,10 @@ import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.player.ServerPreConnectEvent;
+import com.velocitypowered.api.event.player.ServerConnectedEvent;
 import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
 import com.velocitypowered.api.event.proxy.ProxyShutdownEvent;
+import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.plugin.Plugin;
 import com.velocitypowered.api.plugin.annotation.DataDirectory;
 import com.velocitypowered.api.proxy.Player;
@@ -57,7 +59,7 @@ import java.util.stream.Collectors;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
-@Plugin(id = "orbisproxylink", name = "OrbisProxyLink", version = "1.1.7")
+@Plugin(id = "orbisproxylink", name = "OrbisProxyLink", version = "1.2.0")
 public final class OrbisProxyLink {
 
     // Signature v2 (matches OrbisPaperAgent v1.1.0)
@@ -77,6 +79,7 @@ public final class OrbisProxyLink {
 
     private String botBaseUrl;
     private String sharedSecret;
+    private String keyId;
 
     private String hubServer;
     private String survivalServer;
@@ -118,6 +121,28 @@ public final class OrbisProxyLink {
 
     // Optional: grant a LuckPerms group when linking completes (proxy-level)
     private String linkGrantGroup;
+
+    // Social (Cloud-backed; lightweight proxy UX)
+    private boolean enableSocial;
+    private String playerSessionPath;
+    private int socialCacheSeconds;
+
+    private String mcUuidPathTemplate;
+
+    private String friendsListPathTemplate;
+    private String friendsRequestPath;
+    private String friendsRespondPath;
+    private String friendsBlockPath;
+
+    private String partyStatePathTemplate;
+    private String partyInvitesPathTemplate;
+    private String partyCreatePath;
+    private String partyInvitePath;
+    private String partyRespondPath;
+    private String partyLeavePath;
+
+    private record CachedParty(String partyId, UUID leader, List<UUID> members, long expiresAtMs) {}
+    private final Map<UUID, CachedParty> partyCache = new ConcurrentHashMap<>();
 
     // LuckPerms hook (optional)
     private volatile LuckPerms luckPerms;
@@ -161,6 +186,12 @@ public final class OrbisProxyLink {
         proxy.getCommandManager().register("survival", new SurvivalCommand());
         proxy.getCommandManager().register("maintenance", new MaintenanceCommand());
 
+        if (enableSocial) {
+            proxy.getCommandManager().register("friend", new FriendCommand());
+            proxy.getCommandManager().register("party", new PartyCommand());
+            proxy.getCommandManager().register("pc", new PartyChatCommand());
+        }
+
         // Optional integrations
         hookLuckPerms();
 
@@ -175,7 +206,7 @@ public final class OrbisProxyLink {
             startActionPolling();
         }
 
-        proxy.getConsoleCommandSource().sendMessage(Component.text("[OrbisProxyLink] Loaded v1.1.7", NamedTextColor.GREEN));
+        proxy.getConsoleCommandSource().sendMessage(Component.text("[OrbisProxyLink] Loaded v1.2.0", NamedTextColor.GREEN));
     }
 
     @Subscribe
@@ -195,6 +226,42 @@ public final class OrbisProxyLink {
             serversRefreshTask = null;
         }
     }
+    // =========================
+    // SOCIAL: presence hooks
+    // =========================
+    @Subscribe
+    public void onServerConnected(ServerConnectedEvent event) {
+        if (!enableSocial) return;
+        Player p = event.getPlayer();
+        String server = "";
+        try {
+            server = event.getServer().getServerInfo().getName();
+        } catch (Exception ignored) { }
+        if (server == null || server.isBlank()) return;
+
+        final String ign = p.getUsername();
+        final UUID uuid = p.getUniqueId();
+        final String s = server;
+
+        // Fire-and-forget; never block the event thread
+        proxy.getScheduler().buildTask(this, () ->
+                sendPlayerSessionAsync(uuid, ign, s, "online")
+        ).schedule();
+    }
+
+    @Subscribe
+    public void onDisconnect(DisconnectEvent event) {
+        if (!enableSocial) return;
+        Player p = event.getPlayer();
+        final String ign = p.getUsername();
+        final UUID uuid = p.getUniqueId();
+
+        proxy.getScheduler().buildTask(this, () ->
+                sendPlayerSessionAsync(uuid, ign, "", "offline")
+        ).schedule();
+    }
+
+
 
     private void refreshServersCsv() {
         try {
@@ -234,6 +301,9 @@ public final class OrbisProxyLink {
 
             botBaseUrl = toml.getString("bot_base_url", "http://127.0.0.1:8765");
             sharedSecret = toml.getString("shared_secret", "CHANGE_THIS_TO_MATCH_BOT");
+
+            keyId = toml.getString("key_id", "proxy");
+            if (keyId == null || keyId.isBlank()) keyId = "proxy";
 
             hubServer = toml.getString("hub_server", "lobby");
             survivalServer = toml.getString("survival_server", "survival");
@@ -275,6 +345,27 @@ public final class OrbisProxyLink {
             maintenanceModePath = toml.getString("maintenance_mode_path", "/maintenance/mode");
             maintenanceManagePermission = toml.getString("maintenance_manage_permission", "orbis.maintenance.manage");
             linkGrantGroup = toml.getString("link_grant_group", "memberplus");
+
+            // Social (optional)
+            enableSocial = Boolean.TRUE.equals(toml.getBoolean("enable_social", true));
+            playerSessionPath = toml.getString("player_session_path", "/player/session");
+            Long scs = toml.getLong("social_cache_seconds", 5L);
+            socialCacheSeconds = Math.max(1, Math.min(60, scs != null ? scs.intValue() : 5));
+
+            mcUuidPathTemplate = toml.getString("mc_uuid_path_template", "/mc/uuid/{name}");
+
+            friendsListPathTemplate = toml.getString("friends_list_path_template", "/social/friends/{uuid}");
+            friendsRequestPath = toml.getString("friends_request_path", "/social/friends/request");
+            friendsRespondPath = toml.getString("friends_respond_path", "/social/friends/respond");
+            friendsBlockPath = toml.getString("friends_block_path", "/social/friends/block");
+
+            partyStatePathTemplate = toml.getString("party_state_path_template", "/social/party/{uuid}");
+            partyInvitesPathTemplate = toml.getString("party_invites_path_template", "/social/party/invites/{uuid}");
+            partyCreatePath = toml.getString("party_create_path", "/social/party/create");
+            partyInvitePath = toml.getString("party_invite_path", "/social/party/invite");
+            partyRespondPath = toml.getString("party_respond_path", "/social/party/respond");
+            partyLeavePath = toml.getString("party_leave_path", "/social/party/leave");
+
 
             if (sharedSecret == null || sharedSecret.isBlank() || sharedSecret.contains("CHANGE_THIS")) {
                 proxy.getConsoleCommandSource().sendMessage(Component.text(
@@ -658,7 +749,520 @@ public final class OrbisProxyLink {
     }
 
     // =========================
-    // LINK POLLING
+    
+    // =========================
+    // COMMAND: /friend
+    // =========================
+
+    private final class FriendCommand implements SimpleCommand {
+        @Override
+        public void execute(Invocation invocation) {
+            CommandSource src = invocation.source();
+            if (!(src instanceof Player player)) {
+                src.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                return;
+            }
+            if (!enableSocial) {
+                player.sendMessage(Component.text("Social features are disabled.", NamedTextColor.GRAY));
+                return;
+            }
+
+            String[] args = invocation.arguments();
+            String sub = (args.length >= 1) ? args[0].toLowerCase(Locale.ROOT) : "help";
+
+            if (sub.equals("help")) {
+                player.sendMessage(Component.text("👥 /friend list", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("👥 /friend add <player>", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("👥 /friend accept <player>", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("👥 /friend deny <player>", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("👥 /friend block <player>", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("👥 /friend unblock <player>", NamedTextColor.AQUA));
+                return;
+            }
+
+            UUID self = player.getUniqueId();
+
+            if (sub.equals("list")) {
+                player.sendMessage(Component.text("👥 Fetching friends...", NamedTextColor.GRAY));
+                socialFriendsAsync(self).whenComplete((obj, ex) -> {
+                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                        if (proxy.getPlayer(self).isEmpty()) return;
+                        if (ex != null || obj == null) {
+                            player.sendMessage(Component.text("⚠ Friends service unavailable.", NamedTextColor.RED));
+                            return;
+                        }
+                        JsonArray friends = obj.has("friends") && obj.get("friends").isJsonArray() ? obj.getAsJsonArray("friends") : new JsonArray();
+                        JsonArray reqs = obj.has("requests") && obj.get("requests").isJsonArray() ? obj.getAsJsonArray("requests") : new JsonArray();
+
+                        player.sendMessage(Component.text("👥 Friends: " + friends.size(), NamedTextColor.AQUA));
+
+                        int shown = 0;
+                        for (var el : friends) {
+                            if (shown >= 20) break;
+                            if (el == null || !el.isJsonObject()) continue;
+                            JsonObject f = el.getAsJsonObject();
+                            String ign = jsonStr(f, "ign", "");
+                            boolean online = jsonBool(f, "online", false);
+                            String server = jsonStr(f, "server", "");
+                            Component line = Component.text("• ", NamedTextColor.DARK_GRAY)
+                                    .append(Component.text(ign.isBlank() ? "(unknown)" : ign, online ? NamedTextColor.GREEN : NamedTextColor.GRAY));
+                            if (online && !server.isBlank()) {
+                                line = line.append(Component.text(" @ ", NamedTextColor.DARK_GRAY))
+                                           .append(Component.text(server, NamedTextColor.GOLD));
+                            }
+                            player.sendMessage(line);
+                            shown++;
+                        }
+                        if (friends.size() > shown) {
+                            player.sendMessage(Component.text("… +" + (friends.size() - shown) + " more", NamedTextColor.DARK_GRAY));
+                        }
+
+                        if (reqs.size() > 0) {
+                            player.sendMessage(Component.text("📨 Requests: " + reqs.size(), NamedTextColor.YELLOW));
+                            int rshown = 0;
+                            for (var el : reqs) {
+                                if (rshown >= 10) break;
+                                if (el == null || !el.isJsonObject()) continue;
+                                JsonObject r = el.getAsJsonObject();
+                                String ign = jsonStr(r, "ign", "");
+                                player.sendMessage(Component.text("• " + (ign.isBlank() ? "(unknown)" : ign) + "  (/friend accept " + ign + ")", NamedTextColor.YELLOW));
+                                rshown++;
+                            }
+                        }
+                    }).schedule();
+                });
+                return;
+            }
+
+            if (args.length < 2) {
+                player.sendMessage(Component.text("Usage: /friend " + sub + " <player>", NamedTextColor.RED));
+                return;
+            }
+
+            String targetName = args[1].trim();
+            if (targetName.isBlank()) {
+                player.sendMessage(Component.text("Bad player.", NamedTextColor.RED));
+                return;
+            }
+
+            // Prefer online targets (no API lookup).
+            Optional<Player> online = proxy.getPlayer(targetName);
+            CompletableFuture<UUID> targetFuture = online
+                    .map(p -> CompletableFuture.completedFuture(p.getUniqueId()))
+                    .orElseGet(() -> mcResolveUuidAsync(targetName));
+
+            targetFuture.whenComplete((targetUuid, ex) -> {
+                proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                    if (proxy.getPlayer(self).isEmpty()) return;
+                    if (ex != null || targetUuid == null) {
+                        player.sendMessage(Component.text("⚠ Unable to resolve that player.", NamedTextColor.RED));
+                        return;
+                    }
+
+                    String path;
+                    String json;
+
+                    switch (sub) {
+                        case "add", "request" -> {
+                            path = friendsRequestPath;
+                            json = "{\"from_uuid\":\"" + self + "\",\"to_uuid\":\"" + targetUuid + "\"}";
+                        }
+                        case "accept" -> {
+                            path = friendsRespondPath;
+                            json = "{\"to_uuid\":\"" + self + "\",\"from_uuid\":\"" + targetUuid + "\",\"accept\":true}";
+                        }
+                        case "deny" -> {
+                            path = friendsRespondPath;
+                            json = "{\"to_uuid\":\"" + self + "\",\"from_uuid\":\"" + targetUuid + "\",\"accept\":false}";
+                        }
+                        case "block" -> {
+                            path = friendsBlockPath;
+                            json = "{\"uuid\":\"" + self + "\",\"target_uuid\":\"" + targetUuid + "\",\"block\":true}";
+                        }
+                        case "unblock" -> {
+                            path = friendsBlockPath;
+                            json = "{\"uuid\":\"" + self + "\",\"target_uuid\":\"" + targetUuid + "\",\"block\":false}";
+                        }
+                        default -> {
+                            player.sendMessage(Component.text("Unknown subcommand.", NamedTextColor.RED));
+                            return;
+                        }
+                    }
+
+                    if (path == null || path.isBlank()) {
+                        player.sendMessage(Component.text("Social API paths are not configured.", NamedTextColor.RED));
+                        return;
+                    }
+
+                    postJsonAsync(path, json).whenComplete((obj, ex2) -> {
+                        proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                            if (proxy.getPlayer(self).isEmpty()) return;
+                            if (ex2 != null || obj == null) {
+                                player.sendMessage(Component.text("⚠ Social request failed.", NamedTextColor.RED));
+                                return;
+                            }
+                            boolean ok = jsonBool(obj, "ok", false);
+                            String status = jsonStr(obj, "status", ok ? "ok" : "failed");
+                            player.sendMessage(Component.text((ok ? "✅ " : "⚠ ") + status, ok ? NamedTextColor.GREEN : NamedTextColor.RED));
+                        }).schedule();
+                    });
+                }).schedule();
+            });
+        }
+
+        @Override
+        public List<String> suggest(Invocation invocation) {
+            String[] args = invocation.arguments();
+            List<String> subs = List.of("list", "add", "accept", "deny", "block", "unblock");
+            if (args.length == 0) return subs;
+            if (args.length == 1) return filterPrefix(subs, args[0]);
+            if (args.length == 2) {
+                String p = args[1].toLowerCase(Locale.ROOT);
+                return proxy.getAllPlayers().stream()
+                        .map(Player::getUsername)
+                        .filter(n -> n != null && n.toLowerCase(Locale.ROOT).startsWith(p))
+                        .limit(20)
+                        .toList();
+            }
+            return List.of();
+        }
+    }
+
+    // =========================
+    // COMMAND: /party
+    // =========================
+
+    private final class PartyCommand implements SimpleCommand {
+        @Override
+        public void execute(Invocation invocation) {
+            CommandSource src = invocation.source();
+            if (!(src instanceof Player player)) {
+                src.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                return;
+            }
+            if (!enableSocial) {
+                player.sendMessage(Component.text("Social features are disabled.", NamedTextColor.GRAY));
+                return;
+            }
+
+            String[] args = invocation.arguments();
+            String sub = (args.length >= 1) ? args[0].toLowerCase(Locale.ROOT) : "help";
+
+            UUID self = player.getUniqueId();
+
+            if (sub.equals("help")) {
+                player.sendMessage(Component.text("🎉 /party create", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("🎉 /party invite <player>", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("🎉 /party accept [player]", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("🎉 /party deny [player]", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("🎉 /party list", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("🎉 /party warp", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("🎉 /party leave", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("🎉 /pc <message>", NamedTextColor.AQUA));
+                return;
+            }
+
+            if (sub.equals("list")) {
+                player.sendMessage(Component.text("🎉 Fetching party...", NamedTextColor.GRAY));
+                socialPartyAsync(self).whenComplete((obj, ex) -> {
+                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                        if (proxy.getPlayer(self).isEmpty()) return;
+                        if (ex != null || obj == null) {
+                            player.sendMessage(Component.text("⚠ Party service unavailable.", NamedTextColor.RED));
+                            return;
+                        }
+                        partyCachePut(obj);
+
+                        if (!jsonBool(obj, "in_party", false)) {
+                            player.sendMessage(Component.text("🎉 You are not in a party.", NamedTextColor.GRAY));
+                            return;
+                        }
+
+                        String leader = jsonStr(obj, "leader_uuid", "");
+                        player.sendMessage(Component.text("🎉 Party", NamedTextColor.AQUA)
+                                .append(Component.text(" (leader: " + leader + ")", NamedTextColor.DARK_GRAY)));
+
+                        JsonArray members = obj.has("members") && obj.get("members").isJsonArray() ? obj.getAsJsonArray("members") : new JsonArray();
+                        int shown = 0;
+                        for (var el : members) {
+                            if (shown >= 20) break;
+                            if (el == null || !el.isJsonObject()) continue;
+                            JsonObject m = el.getAsJsonObject();
+                            String ign = jsonStr(m, "ign", "");
+                            boolean online = jsonBool(m, "online", false);
+                            String server = jsonStr(m, "server", "");
+                            String role = jsonStr(m, "role", "member");
+                            Component line = Component.text("• ", NamedTextColor.DARK_GRAY)
+                                    .append(Component.text(ign.isBlank() ? "(unknown)" : ign, online ? NamedTextColor.GREEN : NamedTextColor.GRAY))
+                                    .append(Component.text(" [" + role + "]", NamedTextColor.DARK_GRAY));
+                            if (online && !server.isBlank()) {
+                                line = line.append(Component.text(" @ ", NamedTextColor.DARK_GRAY))
+                                           .append(Component.text(server, NamedTextColor.GOLD));
+                            }
+                            player.sendMessage(line);
+                            shown++;
+                        }
+                    }).schedule();
+                });
+                return;
+            }
+
+            if (sub.equals("create")) {
+                String json = "{\"uuid\":\"" + self + "\"}";
+                postJsonAsync(partyCreatePath, json).whenComplete((obj, ex) -> {
+                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                        if (proxy.getPlayer(self).isEmpty()) return;
+                        if (ex != null || obj == null) {
+                            player.sendMessage(Component.text("⚠ Party create failed.", NamedTextColor.RED));
+                            return;
+                        }
+                        partyCachePut(obj);
+                        player.sendMessage(Component.text("✅ Party ready.", NamedTextColor.GREEN));
+                    }).schedule();
+                });
+                return;
+            }
+
+            if (sub.equals("leave")) {
+                String json = "{\"uuid\":\"" + self + "\"}";
+                postJsonAsync(partyLeavePath, json).whenComplete((obj, ex) -> {
+                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                        if (proxy.getPlayer(self).isEmpty()) return;
+                        if (ex != null || obj == null) {
+                            player.sendMessage(Component.text("⚠ Party leave failed.", NamedTextColor.RED));
+                            return;
+                        }
+                        boolean ok = jsonBool(obj, "ok", false);
+                        String status = jsonStr(obj, "status", ok ? "left" : "failed");
+                        player.sendMessage(Component.text((ok ? "✅ " : "⚠ ") + status, ok ? NamedTextColor.GREEN : NamedTextColor.RED));
+                        partyCache.remove(self);
+                    }).schedule();
+                });
+                return;
+            }
+
+            if (sub.equals("warp")) {
+                socialPartyAsync(self).whenComplete((obj, ex) -> {
+                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                        if (proxy.getPlayer(self).isEmpty()) return;
+                        if (ex != null || obj == null) {
+                            player.sendMessage(Component.text("⚠ Party service unavailable.", NamedTextColor.RED));
+                            return;
+                        }
+                        if (!jsonBool(obj, "in_party", false)) {
+                            player.sendMessage(Component.text("You are not in a party.", NamedTextColor.RED));
+                            return;
+                        }
+                        String leaderStr = jsonStr(obj, "leader_uuid", "");
+                        UUID leader;
+                        try { leader = UUID.fromString(leaderStr); } catch (Exception e) {
+                            player.sendMessage(Component.text("Invalid leader.", NamedTextColor.RED));
+                            return;
+                        }
+                        Optional<Player> leaderP = proxy.getPlayer(leader);
+                        if (leaderP.isEmpty()) {
+                            player.sendMessage(Component.text("Leader is offline.", NamedTextColor.RED));
+                            return;
+                        }
+                        leaderP.get().getCurrentServer().ifPresentOrElse(cs -> {
+                            player.createConnectionRequest(cs.getServer()).fireAndForget();
+                            player.sendMessage(Component.text("✅ Warping to leader.", NamedTextColor.GREEN));
+                        }, () -> player.sendMessage(Component.text("Leader has no server.", NamedTextColor.RED)));
+                    }).schedule();
+                });
+                return;
+            }
+
+            // invite/accept/deny
+            if (sub.equals("invite")) {
+                if (args.length < 2) {
+                    player.sendMessage(Component.text("Usage: /party invite <player>", NamedTextColor.RED));
+                    return;
+                }
+                String targetName = args[1].trim();
+                Optional<Player> online = proxy.getPlayer(targetName);
+                CompletableFuture<UUID> targetFuture = online
+                        .map(p -> CompletableFuture.completedFuture(p.getUniqueId()))
+                        .orElseGet(() -> mcResolveUuidAsync(targetName));
+
+                targetFuture.whenComplete((targetUuid, ex) -> {
+                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                        if (proxy.getPlayer(self).isEmpty()) return;
+                        if (ex != null || targetUuid == null) {
+                            player.sendMessage(Component.text("⚠ Unable to resolve that player.", NamedTextColor.RED));
+                            return;
+                        }
+                        String json = "{\"uuid\":\"" + self + "\",\"target_uuid\":\"" + targetUuid + "\"}";
+                        postJsonAsync(partyInvitePath, json).whenComplete((obj, ex2) -> {
+                            proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                                if (proxy.getPlayer(self).isEmpty()) return;
+                                if (ex2 != null || obj == null) {
+                                    player.sendMessage(Component.text("⚠ Invite failed.", NamedTextColor.RED));
+                                    return;
+                                }
+                                boolean ok = jsonBool(obj, "ok", false);
+                                String status = jsonStr(obj, "status", ok ? "invited" : "failed");
+                                player.sendMessage(Component.text((ok ? "✅ " : "⚠ ") + status, ok ? NamedTextColor.GREEN : NamedTextColor.RED));
+                            }).schedule();
+                        });
+                    }).schedule();
+                });
+                return;
+            }
+
+            if (sub.equals("accept") || sub.equals("deny")) {
+                boolean accept = sub.equals("accept");
+                // If a player name is provided, try to match the invite leader by UUID.
+                CompletableFuture<UUID> leaderFuture = (args.length >= 2)
+                        ? mcResolveUuidAsync(args[1].trim())
+                        : CompletableFuture.completedFuture(null);
+
+                leaderFuture.whenComplete((leaderUuid, ex) -> {
+                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                        if (proxy.getPlayer(self).isEmpty()) return;
+                        if (ex != null) leaderUuid = null;
+
+                        socialPartyInvitesAsync(self).whenComplete((invObj, ex2) -> {
+                            proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                                if (proxy.getPlayer(self).isEmpty()) return;
+                                if (ex2 != null || invObj == null) {
+                                    player.sendMessage(Component.text("⚠ Invite list unavailable.", NamedTextColor.RED));
+                                    return;
+                                }
+                                JsonArray invites = invObj.has("invites") && invObj.get("invites").isJsonArray()
+                                        ? invObj.getAsJsonArray("invites") : new JsonArray();
+
+                                String partyId = null;
+                                for (var el : invites) {
+                                    if (el == null || !el.isJsonObject()) continue;
+                                    JsonObject o = el.getAsJsonObject();
+                                    String pid = jsonStr(o, "party_id", "");
+                                    String l = jsonStr(o, "leader_uuid", "");
+                                    if (pid.isBlank()) continue;
+                                    if (leaderUuid == null) { partyId = pid; break; }
+                                    try {
+                                        if (UUID.fromString(l).equals(leaderUuid)) { partyId = pid; break; }
+                                    } catch (Exception ignored) {}
+                                }
+
+                                if (partyId == null) {
+                                    player.sendMessage(Component.text("No pending invites.", NamedTextColor.YELLOW));
+                                    return;
+                                }
+
+                                String json = "{\"uuid\":\"" + self + "\",\"party_id\":\"" + escapeJson(partyId) + "\",\"accept\":" + accept + "}";
+                                postJsonAsync(partyRespondPath, json).whenComplete((resp, ex3) -> {
+                                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                                        if (proxy.getPlayer(self).isEmpty()) return;
+                                        if (ex3 != null || resp == null) {
+                                            player.sendMessage(Component.text("⚠ Party response failed.", NamedTextColor.RED));
+                                            return;
+                                        }
+                                        boolean ok = jsonBool(resp, "ok", false);
+                                        String status = jsonStr(resp, "status", ok ? (accept ? "joined" : "denied") : "failed");
+                                        player.sendMessage(Component.text((ok ? "✅ " : "⚠ ") + status, ok ? NamedTextColor.GREEN : NamedTextColor.RED));
+                                        if (accept) {
+                                            socialPartyAsync(self).thenAccept(st -> partyCachePut(st));
+                                        }
+                                    }).schedule();
+                                });
+                            }).schedule();
+                        });
+                    }).schedule();
+                });
+                return;
+            }
+
+            player.sendMessage(Component.text("Unknown subcommand. Try /party help", NamedTextColor.RED));
+        }
+
+        @Override
+        public List<String> suggest(Invocation invocation) {
+            String[] args = invocation.arguments();
+            List<String> subs = List.of("help", "create", "invite", "accept", "deny", "list", "warp", "leave");
+            if (args.length == 0) return subs;
+            if (args.length == 1) return filterPrefix(subs, args[0]);
+            if (args.length == 2) {
+                String p = args[1].toLowerCase(Locale.ROOT);
+                return proxy.getAllPlayers().stream()
+                        .map(Player::getUsername)
+                        .filter(n -> n != null && n.toLowerCase(Locale.ROOT).startsWith(p))
+                        .limit(20)
+                        .toList();
+            }
+            return List.of();
+        }
+    }
+
+    // =========================
+    // COMMAND: /pc (party chat)
+    // =========================
+
+    private final class PartyChatCommand implements SimpleCommand {
+        @Override
+        public void execute(Invocation invocation) {
+            CommandSource src = invocation.source();
+            if (!(src instanceof Player player)) {
+                src.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                return;
+            }
+            if (!enableSocial) {
+                player.sendMessage(Component.text("Social features are disabled.", NamedTextColor.GRAY));
+                return;
+            }
+            String[] args = invocation.arguments();
+            if (args.length < 1) {
+                player.sendMessage(Component.text("Usage: /pc <message>", NamedTextColor.RED));
+                return;
+            }
+            UUID self = player.getUniqueId();
+            String msg = String.join(" ", args).trim();
+            if (msg.isBlank()) return;
+
+            CachedParty cached = partyCacheGet(self);
+            if (cached != null) {
+                broadcastPartyChat(player, cached, msg);
+                return;
+            }
+
+            socialPartyAsync(self).whenComplete((obj, ex) -> {
+                proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                    if (proxy.getPlayer(self).isEmpty()) return;
+                    if (ex != null || obj == null) {
+                        player.sendMessage(Component.text("⚠ Party service unavailable.", NamedTextColor.RED));
+                        return;
+                    }
+                    if (!jsonBool(obj, "in_party", false)) {
+                        player.sendMessage(Component.text("You are not in a party.", NamedTextColor.RED));
+                        return;
+                    }
+                    partyCachePut(obj);
+                    CachedParty c2 = partyCacheGet(self);
+                    if (c2 == null) {
+                        player.sendMessage(Component.text("⚠ Party cache miss.", NamedTextColor.RED));
+                        return;
+                    }
+                    broadcastPartyChat(player, c2, msg);
+                }).schedule();
+            });
+        }
+
+        private void broadcastPartyChat(Player sender, CachedParty party, String msg) {
+            Component prefix = Component.text("[Party] ", NamedTextColor.LIGHT_PURPLE);
+            Component body = Component.text(sender.getUsername(), NamedTextColor.AQUA)
+                    .append(Component.text(": ", NamedTextColor.GRAY))
+                    .append(Component.text(msg, NamedTextColor.WHITE));
+            Component full = prefix.append(body);
+
+            for (UUID u : party.members()) {
+                Optional<Player> p = proxy.getPlayer(u);
+                p.ifPresent(pl -> pl.sendMessage(full));
+            }
+        }
+    }
+
+
+// LINK POLLING
     // =========================
 
     private void startPollingForAccess(UUID uuid) {
@@ -929,6 +1533,143 @@ public final class OrbisProxyLink {
 
     // =========================
     // BOT API CALLS
+
+    private CompletableFuture<JsonObject> getJsonAsync(String path) {
+        byte[] body = new byte[0];
+        HttpRequest req;
+        try {
+            req = signedRequest("GET", path, body).GET().build();
+        } catch (Exception ex) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return http.sendAsync(req, HttpResponse.BodyHandlers.ofString())
+                .thenApply(res -> {
+                    if (res.statusCode() != 200) return null;
+                    String raw = res.body() == null ? "" : res.body().trim();
+                    if (raw.isEmpty()) return null;
+                    try {
+                        var el = JsonParser.parseString(raw);
+                        if (el.isJsonObject()) return el.getAsJsonObject();
+                    } catch (Exception ignored) {}
+                    return null;
+                })
+                .exceptionally(ignored -> null);
+    }
+
+    private CompletableFuture<JsonObject> postJsonAsync(String path, String json) {
+        byte[] body = json.getBytes(StandardCharsets.UTF_8);
+        HttpRequest req;
+        try {
+            req = signedRequest("POST", path, body)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(body))
+                    .build();
+        } catch (Exception ex) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return http.sendAsync(req, HttpResponse.BodyHandlers.ofString())
+                .thenApply(res -> {
+                    if (res.statusCode() != 200) return null;
+                    String raw = res.body() == null ? "" : res.body().trim();
+                    if (raw.isEmpty()) return null;
+                    try {
+                        var el = JsonParser.parseString(raw);
+                        if (el.isJsonObject()) return el.getAsJsonObject();
+                    } catch (Exception ignored) {}
+                    return null;
+                })
+                .exceptionally(ignored -> null);
+    }
+
+    private CompletableFuture<Void> sendPlayerSessionAsync(UUID uuid, String ign, String server, String state) {
+        if (playerSessionPath == null || playerSessionPath.isBlank()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        String s = server == null ? "" : server;
+        String st = state == null ? "online" : state;
+        String json = "{\"uuid\":\"" + uuid + "\",\"ign\":\"" + escapeJson(ign) + "\",\"server\":\"" + escapeJson(s) + "\",\"state\":\"" + escapeJson(st) + "\"}";
+        return postJsonAsync(playerSessionPath, json).thenApply(ignored -> null);
+    }
+
+    private CompletableFuture<UUID> mcResolveUuidAsync(String name) {
+        if (name == null || name.isBlank() || mcUuidPathTemplate == null || mcUuidPathTemplate.isBlank()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        String n = name.trim();
+        String path = mcUuidPathTemplate.replace("{name}", escapePath(n));
+        return getJsonAsync(path).thenApply(obj -> {
+            if (obj == null) return null;
+            String u = jsonStr(obj, "uuid", "");
+            if (u.isBlank()) return null;
+            try { return UUID.fromString(u); } catch (Exception ignored) { return null; }
+        });
+    }
+
+    private CompletableFuture<JsonObject> socialFriendsAsync(UUID uuid) {
+        if (friendsListPathTemplate == null || friendsListPathTemplate.isBlank()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        String path = friendsListPathTemplate.replace("{uuid}", uuid.toString());
+        return getJsonAsync(path);
+    }
+
+    private CompletableFuture<JsonObject> socialPartyAsync(UUID uuid) {
+        if (partyStatePathTemplate == null || partyStatePathTemplate.isBlank()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        String path = partyStatePathTemplate.replace("{uuid}", uuid.toString());
+        return getJsonAsync(path);
+    }
+
+    private CompletableFuture<JsonObject> socialPartyInvitesAsync(UUID uuid) {
+        if (partyInvitesPathTemplate == null || partyInvitesPathTemplate.isBlank()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        String path = partyInvitesPathTemplate.replace("{uuid}", uuid.toString());
+        return getJsonAsync(path);
+    }
+
+    private CachedParty partyCacheGet(UUID uuid) {
+        CachedParty c = partyCache.get(uuid);
+        if (c == null) return null;
+        if (System.currentTimeMillis() > c.expiresAtMs()) {
+            partyCache.remove(uuid);
+            return null;
+        }
+        return c;
+    }
+
+    private void partyCachePut(JsonObject state) {
+        if (state == null) return;
+        if (!state.has("in_party") || !state.get("in_party").getAsBoolean()) {
+            return;
+        }
+        String partyId = jsonStr(state, "party_id", "");
+        String leaderStr = jsonStr(state, "leader_uuid", "");
+        UUID leader = null;
+        try { leader = UUID.fromString(leaderStr); } catch (Exception ignored) {}
+
+        java.util.ArrayList<UUID> members = new java.util.ArrayList<>();
+        if (state.has("members") && state.get("members").isJsonArray()) {
+            try {
+                JsonArray arr = state.getAsJsonArray("members");
+                for (var el : arr) {
+                    if (el == null || !el.isJsonObject()) continue;
+                    String su = jsonStr(el.getAsJsonObject(), "uuid", "");
+                    if (su.isBlank()) continue;
+                    try { members.add(UUID.fromString(su)); } catch (Exception ignored) {}
+                }
+            } catch (Exception ignored) { }
+        }
+        if (members.isEmpty()) return;
+
+        long exp = System.currentTimeMillis() + (socialCacheSeconds * 1000L);
+        CachedParty c = new CachedParty(partyId, leader, java.util.List.copyOf(members), exp);
+        for (UUID u : members) {
+            partyCache.put(u, c);
+        }
+    }
+
     // =========================
 
     private CompletableFuture<AccessDecision> checkAccessAsync(UUID uuid, String serverName) {
@@ -1008,15 +1749,11 @@ public final class OrbisProxyLink {
             return CompletableFuture.completedFuture(null);
         }
 
-        StringBuilder sb = new StringBuilder();
-        sb.append("{\"server\":\"").append(escapeJson(server))
-          .append("\",\"mode\":\"").append(escapeJson(mode))
-          .append("\",\"actor_uuid\":\"").append(actorUuid).append("\"");
+        String json = "{\"server\":\"" + escapeJson(server) + "\",\"mode\":\"" + escapeJson(mode) + "\",\"actor_uuid\":\"" + actorUuid + "\"";
         if (reason != null && !reason.isBlank()) {
-            sb.append(",\"reason\":\"").append(escapeJson(reason)).append("\"");
+            json += ",\"reason\":\"" + escapeJson(reason) + "\"";
         }
-        sb.append("}");
-        String json = sb.toString();
+        json += "}";
 
         byte[] body = json.getBytes(StandardCharsets.UTF_8);
 
@@ -1099,10 +1836,6 @@ public final class OrbisProxyLink {
         p = p.replace("{proxy}", "proxy");
         return p;
     }
-
-    private static String escapePath(String s) {
-        if (s == null) return "";
-        return s.replace("..", "").replace("\\", "").replace(" ", "");
     }
 
     // =========================
@@ -1122,7 +1855,8 @@ public final class OrbisProxyLink {
         return HttpRequest.newBuilder()
                 .uri(URI.create(botBaseUrl + pathAndQuery))
                 .timeout(apiTimeout)
-                .header("User-Agent", "OrbisProxyLink/1.1.7")
+                .header("User-Agent", "OrbisProxyLink/1.2.0")
+                .header("X-Orbis-KeyId", keyId)
                 .header(HDR_TS, String.valueOf(ts))
                 .header(HDR_NONCE, nonce)
                 .header(HDR_SIG, sig);
@@ -1157,7 +1891,16 @@ public final class OrbisProxyLink {
         return sb.toString();
     }
 
-    private static String escapeJson(String s) {
+    
+    private static String escapePath(String s) {
+        try {
+            return java.net.URLEncoder.encode(s == null ? "" : s, StandardCharsets.UTF_8);
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+private static String escapeJson(String s) {
         return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 }

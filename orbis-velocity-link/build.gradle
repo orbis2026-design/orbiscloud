@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'net.orbis'
-version = '1.1.7'
+version = '1.2.0'
 
 def velocityApiVersion = '3.4.0-SNAPSHOT'
 
@@ -54,12 +54,4 @@ shadowJar {
 
 tasks.build {
     dependsOn tasks.shadowJar
-}
- 
-// Fix duplicate velocity-plugin.json during :jar on Windows
-tasks.withType(Jar).configureEach {
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-}
-tasks.withType(ProcessResources).configureEach {
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }

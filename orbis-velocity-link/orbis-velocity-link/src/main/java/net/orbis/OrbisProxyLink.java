@@ -1,0 +1,1942 @@
+package net.orbis;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import com.google.inject.Inject;
+import com.moandjiezana.toml.Toml;
+
+import com.velocitypowered.api.command.CommandSource;
+import com.velocitypowered.api.command.SimpleCommand;
+import com.velocitypowered.api.event.Subscribe;
+import com.velocitypowered.api.event.player.ServerPreConnectEvent;
+import com.velocitypowered.api.event.player.ServerConnectedEvent;
+import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
+import com.velocitypowered.api.event.proxy.ProxyShutdownEvent;
+import com.velocitypowered.api.event.connection.DisconnectEvent;
+import com.velocitypowered.api.plugin.Plugin;
+import com.velocitypowered.api.plugin.annotation.DataDirectory;
+import com.velocitypowered.api.proxy.Player;
+import com.velocitypowered.api.proxy.ProxyServer;
+import com.velocitypowered.api.proxy.server.RegisteredServer;
+import com.velocitypowered.api.scheduler.ScheduledTask;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+
+import net.luckperms.api.LuckPerms;
+import net.luckperms.api.LuckPermsProvider;
+import net.luckperms.api.model.group.Group;
+import net.luckperms.api.model.user.User;
+import net.luckperms.api.node.types.InheritanceNode;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
+@Plugin(id = "orbisproxylink", name = "OrbisProxyLink", version = "1.2.0")
+public final class OrbisProxyLink {
+
+    // Signature v2 (matches OrbisPaperAgent v1.1.0)
+    private static final String HDR_TS = "X-Orbis-Ts";
+    private static final String HDR_NONCE = "X-Orbis-Nonce";
+    private static final String HDR_SIG = "X-Orbis-Sig";
+
+    // Optional hint header (Velocity -> Orbis Cloud): list of configured servers.
+    // Preferred over query params to avoid URL logging.
+    private static final String HDR_SERVERS = "X-Orbis-Servers";
+    private static final String HDR_PLAYERS = "X-Orbis-Players";
+    private static final String HDR_VERSION = "X-Orbis-Version";
+
+    private final ProxyServer proxy;
+    private final Path dataDirectory;
+    private final HttpClient http;
+
+    private String botBaseUrl;
+    private String sharedSecret;
+    private String keyId;
+
+    private String hubServer;
+    private String survivalServer;
+
+    // Future-proof: allow gating multiple servers.
+    private Set<String> gatedServersLower = Set.of();
+
+    // API path templates (keep defaults compatible with current Orbis Cloud endpoints)
+    private String accessCheckPathTemplate;
+    private String linkCreatePath;
+    private String linkStatusPathTemplate;
+
+    // Action queue (proxy-level)
+    private boolean enableActionPolling;
+    private String actionPollPathTemplate;
+    private String actionAckPath;
+    private String proxyActionName;
+    private int actionPollSeconds;
+    private int actionPollLimit;
+
+    // Link polling
+    private int pollSeconds;
+    private int pollTimeoutSeconds;
+
+    // Performance + safety
+    private int accessCacheSeconds;
+    private int accessNegativeCacheSeconds;
+    private int gateMessageCooldownSeconds;
+    private int apiTimeoutSeconds;
+
+    private Duration apiTimeout;
+
+    // Maintenance gating
+    private String maintenanceBypassPermission;
+
+    // Maintenance control (two-way)
+    private String maintenanceModePath;
+    private String maintenanceManagePermission;
+
+    // Optional: grant a LuckPerms group when linking completes (proxy-level)
+    private String linkGrantGroup;
+
+    // Social (Cloud-backed; lightweight proxy UX)
+    private boolean enableSocial;
+    private String playerSessionPath;
+    private int socialCacheSeconds;
+
+    private String mcUuidPathTemplate;
+
+    private String friendsListPathTemplate;
+    private String friendsRequestPath;
+    private String friendsRespondPath;
+    private String friendsBlockPath;
+
+    private String partyStatePathTemplate;
+    private String partyInvitesPathTemplate;
+    private String partyCreatePath;
+    private String partyInvitePath;
+    private String partyRespondPath;
+    private String partyLeavePath;
+
+    private record CachedParty(String partyId, UUID leader, List<UUID> members, long expiresAtMs) {}
+    private final Map<UUID, CachedParty> partyCache = new ConcurrentHashMap<>();
+
+    // LuckPerms hook (optional)
+    private volatile LuckPerms luckPerms;
+
+    private record AccessDecision(boolean allowed, boolean maintenance) {}
+
+    private record CachedDecision(boolean allowed, boolean maintenance, long expiresAtMs) {}
+
+    // UUID -> CachedDecision
+    
+// Simple circuit breaker: if Cloud is failing repeatedly, stop hammering for a short window.
+private volatile long cloudDownUntilMs = 0L;
+private volatile int cloudConsecutiveFailures = 0;
+private final long cloudTripMs = 20_000L;
+private final int cloudTripAfterFailures = 5;
+
+private boolean cloudCircuitOpen() {
+    return System.currentTimeMillis() < cloudDownUntilMs;
+}
+
+private void cloudNoteSuccess() {
+    cloudConsecutiveFailures = 0;
+    cloudDownUntilMs = 0L;
+}
+
+private void cloudNoteFailure() {
+    int f = ++cloudConsecutiveFailures;
+    if (f >= cloudTripAfterFailures) {
+        cloudDownUntilMs = System.currentTimeMillis() + cloudTripMs;
+    }
+}
+
+private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
+
+    // UUID -> last time we sent the gate message
+    private final Map<UUID, Long> lastGateMsgMs = new ConcurrentHashMap<>();
+
+    // UUID -> link poll task + in-flight guard + start time
+    private record PollState(ScheduledTask task, AtomicBoolean inFlight, long startedAtMs) {}
+    private final Map<UUID, PollState> pollTasks = new ConcurrentHashMap<>();
+
+    // Action poll task + in-flight guard
+    private ScheduledTask actionPollTask;
+    private final AtomicBoolean actionPollInFlight = new AtomicBoolean(false);
+
+    // Cached CSV of configured servers (Velocity -> Orbis Cloud /status auto-detection)
+    private final AtomicReference<String> cachedServersCsv = new AtomicReference<>("");
+    private ScheduledTask serversRefreshTask;
+
+    @Inject
+    public OrbisProxyLink(ProxyServer proxy, @DataDirectory Path dataDirectory) {
+        this.proxy = proxy;
+        this.dataDirectory = dataDirectory;
+        this.http = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(5))
+                .build();
+    }
+
+    @Subscribe
+    public void onProxyInit(ProxyInitializeEvent e) {
+        loadConfig();
+
+        proxy.getCommandManager().register("link", new LinkCommand());
+        proxy.getCommandManager().register("survival", new SurvivalCommand());
+        proxy.getCommandManager().register("maintenance", new MaintenanceCommand());
+
+        if (enableSocial) {
+            proxy.getCommandManager().register("friend", new FriendCommand());
+            proxy.getCommandManager().register("party", new PartyCommand());
+            proxy.getCommandManager().register("pc", new PartyChatCommand());
+        }
+
+        // Optional integrations
+        hookLuckPerms();
+
+        if (enableActionPolling) {
+            // Provide Orbis Cloud with a hint about known server names.
+            refreshServersCsv();
+            serversRefreshTask = proxy.getScheduler()
+                    .buildTask(this, this::refreshServersCsv)
+                    .repeat(30, TimeUnit.SECONDS)
+                    .schedule();
+
+            startActionPolling();
+        }
+
+        proxy.getConsoleCommandSource().sendMessage(Component.text("[OrbisProxyLink] Loaded v1.2.0", NamedTextColor.GREEN));
+    }
+
+    @Subscribe
+    public void onProxyShutdown(ProxyShutdownEvent event) {
+        for (PollState st : pollTasks.values()) {
+            try { st.task.cancel(); } catch (Exception ignored) {}
+        }
+        pollTasks.clear();
+
+        if (actionPollTask != null) {
+            try { actionPollTask.cancel(); } catch (Exception ignored) {}
+            actionPollTask = null;
+        }
+
+        if (serversRefreshTask != null) {
+            try { serversRefreshTask.cancel(); } catch (Exception ignored) {}
+            serversRefreshTask = null;
+        }
+    }
+    // =========================
+    // SOCIAL: presence hooks
+    // =========================
+    @Subscribe
+    public void onServerConnected(ServerConnectedEvent event) {
+        if (!enableSocial) return;
+        Player p = event.getPlayer();
+        String server = "";
+        try {
+            server = event.getServer().getServerInfo().getName();
+        } catch (Exception ignored) { }
+        if (server == null || server.isBlank()) return;
+
+        final String ign = p.getUsername();
+        final UUID uuid = p.getUniqueId();
+        final String s = server;
+
+        // Fire-and-forget; never block the event thread
+        proxy.getScheduler().buildTask(this, () ->
+                sendPlayerSessionAsync(uuid, ign, s, "online")
+        ).schedule();
+    }
+
+    @Subscribe
+    public void onDisconnect(DisconnectEvent event) {
+        if (!enableSocial) return;
+        Player p = event.getPlayer();
+        final String ign = p.getUsername();
+        final UUID uuid = p.getUniqueId();
+
+        proxy.getScheduler().buildTask(this, () ->
+                sendPlayerSessionAsync(uuid, ign, "", "offline")
+        ).schedule();
+    }
+
+
+
+    private void refreshServersCsv() {
+        try {
+            String csv = proxy.getAllServers().stream()
+                    .map(RegisteredServer::getServerInfo)
+                    .map(info -> info.getName())
+                    .filter(n -> n != null && !n.isBlank())
+                    .sorted(String.CASE_INSENSITIVE_ORDER)
+                    .collect(Collectors.joining(","));
+
+            // Defensive cap: avoid pathological headers.
+            if (csv.length() > 1024) {
+                csv = "";
+            }
+            cachedServersCsv.set(csv);
+        } catch (Exception ignored) {
+            cachedServersCsv.set("");
+        }
+    }
+
+    private void loadConfig() {
+        try {
+            File dir = dataDirectory.toFile();
+            if (!dir.exists()) dir.mkdirs();
+
+            File configFile = new File(dir, "config.toml");
+            if (!configFile.exists()) {
+                try (InputStream in = getClass().getClassLoader().getResourceAsStream("config.toml")) {
+                    if (in == null) throw new IllegalStateException("Missing embedded config.toml");
+                    try (FileOutputStream out = new FileOutputStream(configFile)) {
+                        in.transferTo(out);
+                    }
+                }
+            }
+
+            Toml toml = new Toml().read(configFile);
+
+            botBaseUrl = toml.getString("bot_base_url", "http://127.0.0.1:8765");
+            sharedSecret = toml.getString("shared_secret", "CHANGE_THIS_TO_MATCH_BOT");
+
+            keyId = toml.getString("key_id", "proxy");
+            if (keyId == null || keyId.isBlank()) keyId = "proxy";
+
+            hubServer = toml.getString("hub_server", "lobby");
+            survivalServer = toml.getString("survival_server", "survival");
+
+            // Optional: gated_servers array.
+            List<String> gated = toml.getList("gated_servers");
+            Set<String> gate = new HashSet<>();
+            if (gated != null && !gated.isEmpty()) {
+                for (String s : gated) {
+                    if (s != null && !s.isBlank()) gate.add(s.toLowerCase(Locale.ROOT));
+                }
+            }
+            if (gate.isEmpty()) {
+                gate.add(survivalServer.toLowerCase(Locale.ROOT));
+            }
+            gatedServersLower = Set.copyOf(gate);
+
+            pollSeconds = Math.toIntExact(toml.getLong("poll_seconds", 3L));
+            pollTimeoutSeconds = Math.toIntExact(toml.getLong("poll_timeout_seconds", 180L));
+
+            accessCacheSeconds = Math.toIntExact(toml.getLong("access_cache_seconds", 45L));
+            accessNegativeCacheSeconds = Math.toIntExact(toml.getLong("access_negative_cache_seconds", 15L));
+            gateMessageCooldownSeconds = Math.toIntExact(toml.getLong("gate_message_cooldown_seconds", 3L));
+            apiTimeoutSeconds = Math.toIntExact(toml.getLong("api_timeout_seconds", 4L));
+            apiTimeout = Duration.ofSeconds(Math.max(2, apiTimeoutSeconds));
+
+            accessCheckPathTemplate = toml.getString("access_check_path_template", "/access/survival/{uuid}");
+            linkCreatePath = toml.getString("link_create_path", "/linkcode/create");
+            linkStatusPathTemplate = toml.getString("link_status_path_template", "/linkcode/status/{uuid}");
+
+            enableActionPolling = Boolean.TRUE.equals(toml.getBoolean("enable_action_polling", true));
+            proxyActionName = toml.getString("proxy_action_name", "proxy");
+            actionPollSeconds = Math.toIntExact(toml.getLong("action_poll_seconds", 2L));
+            actionPollLimit = Math.toIntExact(toml.getLong("action_poll_limit", 3L));
+            actionPollPathTemplate = toml.getString("action_poll_path_template", "/actions/poll/{proxy}?limit={limit}");
+            actionAckPath = toml.getString("action_ack_path", "/actions/ack");
+
+            maintenanceBypassPermission = toml.getString("maintenance_bypass_permission", "orbis.maintenance.bypass");
+            maintenanceModePath = toml.getString("maintenance_mode_path", "/maintenance/mode");
+            maintenanceManagePermission = toml.getString("maintenance_manage_permission", "orbis.maintenance.manage");
+            linkGrantGroup = toml.getString("link_grant_group", "memberplus");
+
+            // Social (optional)
+            enableSocial = Boolean.TRUE.equals(toml.getBoolean("enable_social", true));
+            playerSessionPath = toml.getString("player_session_path", "/player/session");
+            Long scs = toml.getLong("social_cache_seconds", 5L);
+            socialCacheSeconds = Math.max(1, Math.min(60, scs != null ? scs.intValue() : 5));
+
+            mcUuidPathTemplate = toml.getString("mc_uuid_path_template", "/mc/uuid/{name}");
+
+            friendsListPathTemplate = toml.getString("friends_list_path_template", "/social/friends/{uuid}");
+            friendsRequestPath = toml.getString("friends_request_path", "/social/friends/request");
+            friendsRespondPath = toml.getString("friends_respond_path", "/social/friends/respond");
+            friendsBlockPath = toml.getString("friends_block_path", "/social/friends/block");
+
+            partyStatePathTemplate = toml.getString("party_state_path_template", "/social/party/{uuid}");
+            partyInvitesPathTemplate = toml.getString("party_invites_path_template", "/social/party/invites/{uuid}");
+            partyCreatePath = toml.getString("party_create_path", "/social/party/create");
+            partyInvitePath = toml.getString("party_invite_path", "/social/party/invite");
+            partyRespondPath = toml.getString("party_respond_path", "/social/party/respond");
+            partyLeavePath = toml.getString("party_leave_path", "/social/party/leave");
+
+
+            if (sharedSecret == null || sharedSecret.isBlank() || sharedSecret.contains("CHANGE_THIS")) {
+                proxy.getConsoleCommandSource().sendMessage(Component.text(
+                        "[OrbisProxyLink] WARNING: shared_secret is not set. Gating will fail closed.",
+                        NamedTextColor.YELLOW));
+            }
+
+        } catch (Exception ex) {
+            throw new RuntimeException("Failed to load config.toml", ex);
+        }
+    }
+
+
+
+    private void hookLuckPerms() {
+        // LuckPerms is optional unless link_grant_group is configured.
+        String group = (linkGrantGroup == null ? "" : linkGrantGroup.trim());
+        if (group.isEmpty()) {
+            luckPerms = null;
+            return;
+        }
+        try {
+            luckPerms = LuckPermsProvider.get();
+            proxy.getConsoleCommandSource().sendMessage(Component.text(
+                    "[OrbisProxyLink] LuckPerms detected. Will grant group on link: " + group,
+                    NamedTextColor.GRAY));
+        } catch (Throwable t) {
+            luckPerms = null;
+            proxy.getConsoleCommandSource().sendMessage(Component.text(
+                    "[OrbisProxyLink] WARNING: link_grant_group is set but LuckPerms was not found on Velocity.",
+                    NamedTextColor.YELLOW));
+        }
+    }
+
+    private void maybeGrantLinkGroup(UUID uuid) {
+        LuckPerms lp = this.luckPerms;
+        if (lp == null) return;
+        String groupName = (linkGrantGroup == null ? "" : linkGrantGroup.trim());
+        if (groupName.isEmpty()) return;
+
+        // Run async to avoid blocking command or poll thread.
+        CompletableFuture.runAsync(() -> {
+            try {
+                Group g = lp.getGroupManager().getGroup(groupName);
+                if (g == null) {
+                    // If group isn't loaded/known, still attempt to assign.
+                }
+
+                User user = lp.getUserManager().loadUser(uuid).get(3, TimeUnit.SECONDS);
+                if (user == null) return;
+
+                InheritanceNode node = InheritanceNode.builder(groupName).build();
+                // Idempotent: if already present, add() is a no-op.
+                user.data().add(node);
+
+                lp.getUserManager().saveUser(user);
+            } catch (Exception ignored) {
+                // Best-effort; linking should still succeed even if LP is down.
+            }
+        });
+    }
+    // =========================
+    // GATE BACKEND CONNECTIONS
+    // =========================
+
+    @Subscribe
+    public void onServerPreConnect(ServerPreConnectEvent event) {
+        Player player = event.getPlayer();
+        String targetName = event.getOriginalServer() != null
+                ? event.getOriginalServer().getServerInfo().getName()
+                : "";
+
+        if (targetName.isBlank()) return;
+        if (!gatedServersLower.contains(targetName.toLowerCase(Locale.ROOT))) return;
+
+        UUID uuid = player.getUniqueId();
+        long now = System.currentTimeMillis();
+
+        CachedDecision cd = accessCache.get(uuid);
+        if (cd != null && cd.expiresAtMs() > now) {
+            if (cd.allowed()) return;
+            if (cd.maintenance() && player.hasPermission(maintenanceBypassPermission)) return;
+
+            routeToHubOrDeny(event);
+            if (cd.maintenance()) {
+                sendGateMessageThrottled(player, GateReason.MAINTENANCE);
+            } else {
+                sendGateMessageThrottled(player, GateReason.LINK_REQUIRED);
+            }
+            return;
+        }
+
+        // No cache: route to hub (or deny) and verify asynchronously.
+        routeToHubOrDeny(event);
+        player.sendMessage(Component.text("🔎 Verifying access...", NamedTextColor.GRAY));
+        refreshAccessAsync(uuid, targetName, true);
+    }
+
+    private void routeToHubOrDeny(ServerPreConnectEvent event) {
+        Optional<RegisteredServer> hub = proxy.getServer(hubServer);
+        if (hub.isPresent()) {
+            event.setResult(ServerPreConnectEvent.ServerResult.allowed(hub.get()));
+        } else {
+            event.setResult(ServerPreConnectEvent.ServerResult.denied());
+        }
+    }
+
+    private enum GateReason { LINK_REQUIRED, MAINTENANCE }
+
+    private void sendGateMessageThrottled(Player player, GateReason reason) {
+        long now = System.currentTimeMillis();
+        Long last = lastGateMsgMs.get(player.getUniqueId());
+        if (last != null && (now - last) < (gateMessageCooldownSeconds * 1000L)) return;
+        lastGateMsgMs.put(player.getUniqueId(), now);
+
+        if (reason == GateReason.MAINTENANCE) {
+            player.sendMessage(Component.text("🛠 This server is in maintenance.", NamedTextColor.YELLOW));
+            player.sendMessage(Component.text("Staff only. Try again later.", NamedTextColor.GRAY));
+            return;
+        }
+
+        player.sendMessage(Component.text("🔒 This server requires Discord linking.", NamedTextColor.RED));
+        player.sendMessage(Component.text("Type ", NamedTextColor.GRAY)
+                .append(Component.text("/link", NamedTextColor.AQUA))
+                .append(Component.text(" to get your code.", NamedTextColor.GRAY)));
+    }
+
+    // =========================
+    // COMMAND: /survival
+    // =========================
+
+    private final class SurvivalCommand implements SimpleCommand {
+        @Override
+        public void execute(Invocation invocation) {
+            CommandSource src = invocation.source();
+            if (!(src instanceof Player player)) {
+                src.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                return;
+            }
+
+            Optional<RegisteredServer> srv = proxy.getServer(survivalServer);
+            if (srv.isEmpty()) {
+                player.sendMessage(Component.text("Survival server not found.", NamedTextColor.RED));
+                return;
+            }
+
+            UUID uuid = player.getUniqueId();
+            long now = System.currentTimeMillis();
+
+            CachedDecision cd = accessCache.get(uuid);
+            if (cd != null && cd.expiresAtMs() > now) {
+                if (cd.allowed() || (cd.maintenance() && player.hasPermission(maintenanceBypassPermission))) {
+                    player.createConnectionRequest(srv.get()).fireAndForget();
+                    return;
+                }
+                if (cd.maintenance()) {
+                    sendGateMessageThrottled(player, GateReason.MAINTENANCE);
+                    return;
+                }
+            }
+
+            player.sendMessage(Component.text("🔎 Checking Survival access...", NamedTextColor.GRAY));
+            refreshAccessAsync(uuid, survivalServer, true);
+        }
+    }
+
+
+    // =========================
+    // COMMAND: /maintenance
+    // =========================
+
+    private static boolean isMaintMode(String s) {
+        if (s == null) return false;
+        String m = s.trim().toLowerCase(Locale.ROOT);
+        return m.equals("status") || m.equals("on") || m.equals("off") || m.equals("toggle")
+                || m.equals("enable") || m.equals("disable") || m.equals("true") || m.equals("false");
+    }
+
+    private static String normalizeMaintMode(String s) {
+        if (s == null) return "status";
+        String m = s.trim().toLowerCase(Locale.ROOT);
+        if (m.equals("enable") || m.equals("true")) return "on";
+        if (m.equals("disable") || m.equals("false")) return "off";
+        if (m.equals("status") || m.equals("on") || m.equals("off") || m.equals("toggle")) return m;
+        return "status";
+    }
+
+    private static List<String> filterPrefix(List<String> options, String prefixLower) {
+        if (prefixLower == null) prefixLower = "";
+        String p = prefixLower.toLowerCase(Locale.ROOT);
+        return options.stream()
+                .filter(o -> o != null && o.toLowerCase(Locale.ROOT).startsWith(p))
+                .limit(20)
+                .collect(Collectors.toList());
+    }
+
+    private static List<String> concatPrefix(List<String> a, List<String> b, String prefixLower) {
+        List<String> out = new java.util.ArrayList<>();
+        out.addAll(filterPrefix(a, prefixLower));
+        out.addAll(filterPrefix(b, prefixLower));
+        // de-dupe while preserving order
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        java.util.List<String> dedup = new java.util.ArrayList<>();
+        for (String s : out) {
+            if (s == null) continue;
+            String k = s.toLowerCase(Locale.ROOT);
+            if (seen.add(k)) dedup.add(s);
+        }
+        return dedup;
+    }
+
+    private final class MaintenanceCommand implements SimpleCommand {
+        @Override
+        public void execute(Invocation invocation) {
+            CommandSource src = invocation.source();
+            Player player = (src instanceof Player p) ? p : null;
+
+            if (maintenanceManagePermission == null || maintenanceManagePermission.isBlank()) {
+                src.sendMessage(Component.text("Maintenance command is not configured.", NamedTextColor.RED));
+                return;
+            }
+
+            // Staff-only: require permission if invoked by a player (console is always allowed).
+            if (player != null && !player.hasPermission(maintenanceManagePermission)) {
+                src.sendMessage(Component.text("No permission.", NamedTextColor.RED));
+                return;
+            }
+
+            String[] args = invocation.arguments();
+
+            String server = survivalServer;
+            String mode = "status";
+            String reason = "";
+
+            if (args.length == 1) {
+                String a0 = args[0].trim();
+                if (isMaintMode(a0)) {
+                    mode = normalizeMaintMode(a0);
+                } else {
+                    server = a0;
+                }
+            } else if (args.length >= 2) {
+                String a0 = args[0].trim();
+                String a1 = args[1].trim();
+
+                if (isMaintMode(a0)) {
+                    mode = normalizeMaintMode(a0);
+                    server = a1;
+                } else if (isMaintMode(a1)) {
+                    server = a0;
+                    mode = normalizeMaintMode(a1);
+                } else {
+                    server = a0;
+                    mode = normalizeMaintMode(a1);
+                }
+
+                if (args.length > 2) {
+                    reason = String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length)).trim();
+                }
+            }
+
+            if (server == null || server.isBlank()) server = survivalServer;
+            server = server.trim().toLowerCase(Locale.ROOT);
+
+            String displayMode = mode.toUpperCase(Locale.ROOT);
+            src.sendMessage(Component.text("🛠 Maintenance " + displayMode + " → " + server, NamedTextColor.GRAY));
+
+            UUID actor = (player != null) ? player.getUniqueId() : new UUID(0L, 0L);
+            CommandSource replyTo = src;
+            String finalServer = server;
+            String finalMode = mode;
+            String finalReason = reason;
+
+            maintenanceModeAsync(finalServer, finalMode, actor, finalReason).whenComplete((obj, ex) -> {
+                proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                    if (replyTo instanceof Player rp) {
+                        if (proxy.getPlayer(rp.getUniqueId()).isEmpty()) return;
+                    }
+
+                    if (ex != null || obj == null) {
+                        replyTo.sendMessage(Component.text("⚠ Maintenance request failed.", NamedTextColor.RED));
+                        return;
+                    }
+
+                    boolean maint = jsonBool(obj, "maintenance", false);
+                    String state = maint ? "ON" : "OFF";
+
+                    if (finalMode.equals("status")) {
+                        replyTo.sendMessage(Component.text("🛠 " + finalServer + " maintenance: " + state, maint ? NamedTextColor.YELLOW : NamedTextColor.GREEN));
+                        return;
+                    }
+
+                    // Policy changed: clear caches so joins reflect immediately.
+                    accessCache.clear();
+
+                    replyTo.sendMessage(Component.text("✅ " + finalServer + " maintenance is now " + state, maint ? NamedTextColor.YELLOW : NamedTextColor.GREEN));
+                }).schedule();
+            });
+        }
+
+        @Override
+        public List<String> suggest(Invocation invocation) {
+            String[] args = invocation.arguments();
+
+            List<String> modes = List.of("status", "on", "off", "toggle");
+            List<String> servers = proxy.getAllServers().stream()
+                    .map(RegisteredServer::getServerInfo)
+                    .map(info -> info.getName())
+                    .filter(n -> n != null && !n.isBlank())
+                    .sorted(String.CASE_INSENSITIVE_ORDER)
+                    .collect(Collectors.toList());
+
+            if (args.length == 0) return modes;
+            if (args.length == 1) {
+                String p = args[0].toLowerCase(Locale.ROOT);
+                return concatPrefix(modes, servers, p);
+            }
+            if (args.length == 2) {
+                String a0 = args[0].toLowerCase(Locale.ROOT);
+                String p = args[1].toLowerCase(Locale.ROOT);
+                if (isMaintMode(a0)) return filterPrefix(servers, p);
+                return filterPrefix(modes, p);
+            }
+            return List.of();
+        }
+    }
+
+    // =========================
+    // COMMAND: /link
+    // =========================
+
+    private final class LinkCommand implements SimpleCommand {
+        @Override
+        public void execute(Invocation invocation) {
+            CommandSource src = invocation.source();
+            if (!(src instanceof Player player)) {
+                src.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                return;
+            }
+
+            UUID uuid = player.getUniqueId();
+
+            // If already allowed, just tell them.
+            long now = System.currentTimeMillis();
+            CachedDecision cd = accessCache.get(uuid);
+            if (cd != null && cd.expiresAtMs() > now && (cd.allowed() || (cd.maintenance() && player.hasPermission(maintenanceBypassPermission)))) {
+                if (!cd.allowed() && cd.maintenance() && !player.hasPermission(maintenanceBypassPermission)) {
+                    sendGateMessageThrottled(player, GateReason.MAINTENANCE);
+                    return;
+                }
+                player.sendMessage(Component.text("✅ You already have access.", NamedTextColor.GREEN));
+                player.sendMessage(Component.text("Use ", NamedTextColor.GRAY)
+                        .append(Component.text("/survival", NamedTextColor.AQUA))
+                        .append(Component.text(" to join.", NamedTextColor.GRAY)));
+                return;
+            }
+
+            String ign = player.getUsername();
+            player.sendMessage(Component.text("⏳ Requesting link code...", NamedTextColor.GRAY));
+
+            createLinkCodeAsync(uuid, ign).whenComplete((code, ex) -> {
+                proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                    Optional<Player> p = proxy.getPlayer(uuid);
+                    if (p.isEmpty()) return;
+
+                    if (ex != null || code == null) {
+                        p.get().sendMessage(Component.text("⚠ Unable to reach link service. Try again later.", NamedTextColor.RED));
+                        return;
+                    }
+
+                    p.get().sendMessage(Component.text("🔗 Link Code: ", NamedTextColor.GOLD)
+                            .append(Component.text(code, NamedTextColor.AQUA)));
+                    p.get().sendMessage(Component.text("In Discord, run: ", NamedTextColor.GRAY)
+                            .append(Component.text("/link " + code, NamedTextColor.AQUA)));
+                    p.get().sendMessage(Component.text("You will get a confirmation here once linked.", NamedTextColor.GRAY));
+
+                    startPollingForAccess(uuid);
+                }).schedule();
+            });
+        }
+    }
+
+    // =========================
+    
+    // =========================
+    // COMMAND: /friend
+    // =========================
+
+    private final class FriendCommand implements SimpleCommand {
+        @Override
+        public void execute(Invocation invocation) {
+            CommandSource src = invocation.source();
+            if (!(src instanceof Player player)) {
+                src.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                return;
+            }
+            if (!enableSocial) {
+                player.sendMessage(Component.text("Social features are disabled.", NamedTextColor.GRAY));
+                return;
+            }
+
+            String[] args = invocation.arguments();
+            String sub = (args.length >= 1) ? args[0].toLowerCase(Locale.ROOT) : "help";
+
+            if (sub.equals("help")) {
+                player.sendMessage(Component.text("👥 /friend list", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("👥 /friend add <player>", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("👥 /friend accept <player>", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("👥 /friend deny <player>", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("👥 /friend block <player>", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("👥 /friend unblock <player>", NamedTextColor.AQUA));
+                return;
+            }
+
+            UUID self = player.getUniqueId();
+
+            if (sub.equals("list")) {
+                player.sendMessage(Component.text("👥 Fetching friends...", NamedTextColor.GRAY));
+                socialFriendsAsync(self).whenComplete((obj, ex) -> {
+                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                        if (proxy.getPlayer(self).isEmpty()) return;
+                        if (ex != null || obj == null) {
+                            player.sendMessage(Component.text("⚠ Friends service unavailable.", NamedTextColor.RED));
+                            return;
+                        }
+                        JsonArray friends = obj.has("friends") && obj.get("friends").isJsonArray() ? obj.getAsJsonArray("friends") : new JsonArray();
+                        JsonArray reqs = obj.has("requests") && obj.get("requests").isJsonArray() ? obj.getAsJsonArray("requests") : new JsonArray();
+
+                        player.sendMessage(Component.text("👥 Friends: " + friends.size(), NamedTextColor.AQUA));
+
+                        int shown = 0;
+                        for (var el : friends) {
+                            if (shown >= 20) break;
+                            if (el == null || !el.isJsonObject()) continue;
+                            JsonObject f = el.getAsJsonObject();
+                            String ign = jsonStr(f, "ign", "");
+                            boolean online = jsonBool(f, "online", false);
+                            String server = jsonStr(f, "server", "");
+                            Component line = Component.text("• ", NamedTextColor.DARK_GRAY)
+                                    .append(Component.text(ign.isBlank() ? "(unknown)" : ign, online ? NamedTextColor.GREEN : NamedTextColor.GRAY));
+                            if (online && !server.isBlank()) {
+                                line = line.append(Component.text(" @ ", NamedTextColor.DARK_GRAY))
+                                           .append(Component.text(server, NamedTextColor.GOLD));
+                            }
+                            player.sendMessage(line);
+                            shown++;
+                        }
+                        if (friends.size() > shown) {
+                            player.sendMessage(Component.text("… +" + (friends.size() - shown) + " more", NamedTextColor.DARK_GRAY));
+                        }
+
+                        if (reqs.size() > 0) {
+                            player.sendMessage(Component.text("📨 Requests: " + reqs.size(), NamedTextColor.YELLOW));
+                            int rshown = 0;
+                            for (var el : reqs) {
+                                if (rshown >= 10) break;
+                                if (el == null || !el.isJsonObject()) continue;
+                                JsonObject r = el.getAsJsonObject();
+                                String ign = jsonStr(r, "ign", "");
+                                player.sendMessage(Component.text("• " + (ign.isBlank() ? "(unknown)" : ign) + "  (/friend accept " + ign + ")", NamedTextColor.YELLOW));
+                                rshown++;
+                            }
+                        }
+                    }).schedule();
+                });
+                return;
+            }
+
+            if (args.length < 2) {
+                player.sendMessage(Component.text("Usage: /friend " + sub + " <player>", NamedTextColor.RED));
+                return;
+            }
+
+            String targetName = args[1].trim();
+            if (targetName.isBlank()) {
+                player.sendMessage(Component.text("Bad player.", NamedTextColor.RED));
+                return;
+            }
+
+            // Prefer online targets (no API lookup).
+            Optional<Player> online = proxy.getPlayer(targetName);
+            CompletableFuture<UUID> targetFuture = online
+                    .map(p -> CompletableFuture.completedFuture(p.getUniqueId()))
+                    .orElseGet(() -> mcResolveUuidAsync(targetName));
+
+            targetFuture.whenComplete((targetUuid, ex) -> {
+                proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                    if (proxy.getPlayer(self).isEmpty()) return;
+                    if (ex != null || targetUuid == null) {
+                        player.sendMessage(Component.text("⚠ Unable to resolve that player.", NamedTextColor.RED));
+                        return;
+                    }
+
+                    String path;
+                    String json;
+
+                    switch (sub) {
+                        case "add", "request" -> {
+                            path = friendsRequestPath;
+                            json = "{\"from_uuid\":\"" + self + "\",\"to_uuid\":\"" + targetUuid + "\"}";
+                        }
+                        case "accept" -> {
+                            path = friendsRespondPath;
+                            json = "{\"to_uuid\":\"" + self + "\",\"from_uuid\":\"" + targetUuid + "\",\"accept\":true}";
+                        }
+                        case "deny" -> {
+                            path = friendsRespondPath;
+                            json = "{\"to_uuid\":\"" + self + "\",\"from_uuid\":\"" + targetUuid + "\",\"accept\":false}";
+                        }
+                        case "block" -> {
+                            path = friendsBlockPath;
+                            json = "{\"uuid\":\"" + self + "\",\"target_uuid\":\"" + targetUuid + "\",\"block\":true}";
+                        }
+                        case "unblock" -> {
+                            path = friendsBlockPath;
+                            json = "{\"uuid\":\"" + self + "\",\"target_uuid\":\"" + targetUuid + "\",\"block\":false}";
+                        }
+                        default -> {
+                            player.sendMessage(Component.text("Unknown subcommand.", NamedTextColor.RED));
+                            return;
+                        }
+                    }
+
+                    if (path == null || path.isBlank()) {
+                        player.sendMessage(Component.text("Social API paths are not configured.", NamedTextColor.RED));
+                        return;
+                    }
+
+                    postJsonAsync(path, json).whenComplete((obj, ex2) -> {
+                        proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                            if (proxy.getPlayer(self).isEmpty()) return;
+                            if (ex2 != null || obj == null) {
+                                player.sendMessage(Component.text("⚠ Social request failed.", NamedTextColor.RED));
+                                return;
+                            }
+                            boolean ok = jsonBool(obj, "ok", false);
+                            String status = jsonStr(obj, "status", ok ? "ok" : "failed");
+                            player.sendMessage(Component.text((ok ? "✅ " : "⚠ ") + status, ok ? NamedTextColor.GREEN : NamedTextColor.RED));
+                        }).schedule();
+                    });
+                }).schedule();
+            });
+        }
+
+        @Override
+        public List<String> suggest(Invocation invocation) {
+            String[] args = invocation.arguments();
+            List<String> subs = List.of("list", "add", "accept", "deny", "block", "unblock");
+            if (args.length == 0) return subs;
+            if (args.length == 1) return filterPrefix(subs, args[0]);
+            if (args.length == 2) {
+                String p = args[1].toLowerCase(Locale.ROOT);
+                return proxy.getAllPlayers().stream()
+                        .map(Player::getUsername)
+                        .filter(n -> n != null && n.toLowerCase(Locale.ROOT).startsWith(p))
+                        .limit(20)
+                        .toList();
+            }
+            return List.of();
+        }
+    }
+
+    // =========================
+    // COMMAND: /party
+    // =========================
+
+    private final class PartyCommand implements SimpleCommand {
+        @Override
+        public void execute(Invocation invocation) {
+            CommandSource src = invocation.source();
+            if (!(src instanceof Player player)) {
+                src.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                return;
+            }
+            if (!enableSocial) {
+                player.sendMessage(Component.text("Social features are disabled.", NamedTextColor.GRAY));
+                return;
+            }
+
+            String[] args = invocation.arguments();
+            String sub = (args.length >= 1) ? args[0].toLowerCase(Locale.ROOT) : "help";
+
+            UUID self = player.getUniqueId();
+
+            if (sub.equals("help")) {
+                player.sendMessage(Component.text("🎉 /party create", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("🎉 /party invite <player>", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("🎉 /party accept [player]", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("🎉 /party deny [player]", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("🎉 /party list", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("🎉 /party warp", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("🎉 /party leave", NamedTextColor.AQUA));
+                player.sendMessage(Component.text("🎉 /pc <message>", NamedTextColor.AQUA));
+                return;
+            }
+
+            if (sub.equals("list")) {
+                player.sendMessage(Component.text("🎉 Fetching party...", NamedTextColor.GRAY));
+                socialPartyAsync(self).whenComplete((obj, ex) -> {
+                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                        if (proxy.getPlayer(self).isEmpty()) return;
+                        if (ex != null || obj == null) {
+                            player.sendMessage(Component.text("⚠ Party service unavailable.", NamedTextColor.RED));
+                            return;
+                        }
+                        partyCachePut(obj);
+
+                        if (!jsonBool(obj, "in_party", false)) {
+                            player.sendMessage(Component.text("🎉 You are not in a party.", NamedTextColor.GRAY));
+                            return;
+                        }
+
+                        String leader = jsonStr(obj, "leader_uuid", "");
+                        player.sendMessage(Component.text("🎉 Party", NamedTextColor.AQUA)
+                                .append(Component.text(" (leader: " + leader + ")", NamedTextColor.DARK_GRAY)));
+
+                        JsonArray members = obj.has("members") && obj.get("members").isJsonArray() ? obj.getAsJsonArray("members") : new JsonArray();
+                        int shown = 0;
+                        for (var el : members) {
+                            if (shown >= 20) break;
+                            if (el == null || !el.isJsonObject()) continue;
+                            JsonObject m = el.getAsJsonObject();
+                            String ign = jsonStr(m, "ign", "");
+                            boolean online = jsonBool(m, "online", false);
+                            String server = jsonStr(m, "server", "");
+                            String role = jsonStr(m, "role", "member");
+                            Component line = Component.text("• ", NamedTextColor.DARK_GRAY)
+                                    .append(Component.text(ign.isBlank() ? "(unknown)" : ign, online ? NamedTextColor.GREEN : NamedTextColor.GRAY))
+                                    .append(Component.text(" [" + role + "]", NamedTextColor.DARK_GRAY));
+                            if (online && !server.isBlank()) {
+                                line = line.append(Component.text(" @ ", NamedTextColor.DARK_GRAY))
+                                           .append(Component.text(server, NamedTextColor.GOLD));
+                            }
+                            player.sendMessage(line);
+                            shown++;
+                        }
+                    }).schedule();
+                });
+                return;
+            }
+
+            if (sub.equals("create")) {
+                String json = "{\"uuid\":\"" + self + "\"}";
+                postJsonAsync(partyCreatePath, json).whenComplete((obj, ex) -> {
+                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                        if (proxy.getPlayer(self).isEmpty()) return;
+                        if (ex != null || obj == null) {
+                            player.sendMessage(Component.text("⚠ Party create failed.", NamedTextColor.RED));
+                            return;
+                        }
+                        partyCachePut(obj);
+                        player.sendMessage(Component.text("✅ Party ready.", NamedTextColor.GREEN));
+                    }).schedule();
+                });
+                return;
+            }
+
+            if (sub.equals("leave")) {
+                String json = "{\"uuid\":\"" + self + "\"}";
+                postJsonAsync(partyLeavePath, json).whenComplete((obj, ex) -> {
+                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                        if (proxy.getPlayer(self).isEmpty()) return;
+                        if (ex != null || obj == null) {
+                            player.sendMessage(Component.text("⚠ Party leave failed.", NamedTextColor.RED));
+                            return;
+                        }
+                        boolean ok = jsonBool(obj, "ok", false);
+                        String status = jsonStr(obj, "status", ok ? "left" : "failed");
+                        player.sendMessage(Component.text((ok ? "✅ " : "⚠ ") + status, ok ? NamedTextColor.GREEN : NamedTextColor.RED));
+                        partyCache.remove(self);
+                    }).schedule();
+                });
+                return;
+            }
+
+            if (sub.equals("warp")) {
+                socialPartyAsync(self).whenComplete((obj, ex) -> {
+                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                        if (proxy.getPlayer(self).isEmpty()) return;
+                        if (ex != null || obj == null) {
+                            player.sendMessage(Component.text("⚠ Party service unavailable.", NamedTextColor.RED));
+                            return;
+                        }
+                        if (!jsonBool(obj, "in_party", false)) {
+                            player.sendMessage(Component.text("You are not in a party.", NamedTextColor.RED));
+                            return;
+                        }
+                        String leaderStr = jsonStr(obj, "leader_uuid", "");
+                        UUID leader;
+                        try { leader = UUID.fromString(leaderStr); } catch (Exception e) {
+                            player.sendMessage(Component.text("Invalid leader.", NamedTextColor.RED));
+                            return;
+                        }
+                        Optional<Player> leaderP = proxy.getPlayer(leader);
+                        if (leaderP.isEmpty()) {
+                            player.sendMessage(Component.text("Leader is offline.", NamedTextColor.RED));
+                            return;
+                        }
+                        leaderP.get().getCurrentServer().ifPresentOrElse(cs -> {
+                            player.createConnectionRequest(cs.getServer()).fireAndForget();
+                            player.sendMessage(Component.text("✅ Warping to leader.", NamedTextColor.GREEN));
+                        }, () -> player.sendMessage(Component.text("Leader has no server.", NamedTextColor.RED)));
+                    }).schedule();
+                });
+                return;
+            }
+
+            // invite/accept/deny
+            if (sub.equals("invite")) {
+                if (args.length < 2) {
+                    player.sendMessage(Component.text("Usage: /party invite <player>", NamedTextColor.RED));
+                    return;
+                }
+                String targetName = args[1].trim();
+                Optional<Player> online = proxy.getPlayer(targetName);
+                CompletableFuture<UUID> targetFuture = online
+                        .map(p -> CompletableFuture.completedFuture(p.getUniqueId()))
+                        .orElseGet(() -> mcResolveUuidAsync(targetName));
+
+                targetFuture.whenComplete((targetUuid, ex) -> {
+                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                        if (proxy.getPlayer(self).isEmpty()) return;
+                        if (ex != null || targetUuid == null) {
+                            player.sendMessage(Component.text("⚠ Unable to resolve that player.", NamedTextColor.RED));
+                            return;
+                        }
+                        String json = "{\"uuid\":\"" + self + "\",\"target_uuid\":\"" + targetUuid + "\"}";
+                        postJsonAsync(partyInvitePath, json).whenComplete((obj, ex2) -> {
+                            proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                                if (proxy.getPlayer(self).isEmpty()) return;
+                                if (ex2 != null || obj == null) {
+                                    player.sendMessage(Component.text("⚠ Invite failed.", NamedTextColor.RED));
+                                    return;
+                                }
+                                boolean ok = jsonBool(obj, "ok", false);
+                                String status = jsonStr(obj, "status", ok ? "invited" : "failed");
+                                player.sendMessage(Component.text((ok ? "✅ " : "⚠ ") + status, ok ? NamedTextColor.GREEN : NamedTextColor.RED));
+                            }).schedule();
+                        });
+                    }).schedule();
+                });
+                return;
+            }
+
+            if (sub.equals("accept") || sub.equals("deny")) {
+                boolean accept = sub.equals("accept");
+                // If a player name is provided, try to match the invite leader by UUID.
+                CompletableFuture<UUID> leaderFuture = (args.length >= 2)
+                        ? mcResolveUuidAsync(args[1].trim())
+                        : CompletableFuture.completedFuture(null);
+
+                leaderFuture.whenComplete((leaderUuid, ex) -> {
+                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                        if (proxy.getPlayer(self).isEmpty()) return;
+                        if (ex != null) leaderUuid = null;
+
+                        socialPartyInvitesAsync(self).whenComplete((invObj, ex2) -> {
+                            proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                                if (proxy.getPlayer(self).isEmpty()) return;
+                                if (ex2 != null || invObj == null) {
+                                    player.sendMessage(Component.text("⚠ Invite list unavailable.", NamedTextColor.RED));
+                                    return;
+                                }
+                                JsonArray invites = invObj.has("invites") && invObj.get("invites").isJsonArray()
+                                        ? invObj.getAsJsonArray("invites") : new JsonArray();
+
+                                String partyId = null;
+                                for (var el : invites) {
+                                    if (el == null || !el.isJsonObject()) continue;
+                                    JsonObject o = el.getAsJsonObject();
+                                    String pid = jsonStr(o, "party_id", "");
+                                    String l = jsonStr(o, "leader_uuid", "");
+                                    if (pid.isBlank()) continue;
+                                    if (leaderUuid == null) { partyId = pid; break; }
+                                    try {
+                                        if (UUID.fromString(l).equals(leaderUuid)) { partyId = pid; break; }
+                                    } catch (Exception ignored) {}
+                                }
+
+                                if (partyId == null) {
+                                    player.sendMessage(Component.text("No pending invites.", NamedTextColor.YELLOW));
+                                    return;
+                                }
+
+                                String json = "{\"uuid\":\"" + self + "\",\"party_id\":\"" + escapeJson(partyId) + "\",\"accept\":" + accept + "}";
+                                postJsonAsync(partyRespondPath, json).whenComplete((resp, ex3) -> {
+                                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                                        if (proxy.getPlayer(self).isEmpty()) return;
+                                        if (ex3 != null || resp == null) {
+                                            player.sendMessage(Component.text("⚠ Party response failed.", NamedTextColor.RED));
+                                            return;
+                                        }
+                                        boolean ok = jsonBool(resp, "ok", false);
+                                        String status = jsonStr(resp, "status", ok ? (accept ? "joined" : "denied") : "failed");
+                                        player.sendMessage(Component.text((ok ? "✅ " : "⚠ ") + status, ok ? NamedTextColor.GREEN : NamedTextColor.RED));
+                                        if (accept) {
+                                            socialPartyAsync(self).thenAccept(st -> partyCachePut(st));
+                                        }
+                                    }).schedule();
+                                });
+                            }).schedule();
+                        });
+                    }).schedule();
+                });
+                return;
+            }
+
+            player.sendMessage(Component.text("Unknown subcommand. Try /party help", NamedTextColor.RED));
+        }
+
+        @Override
+        public List<String> suggest(Invocation invocation) {
+            String[] args = invocation.arguments();
+            List<String> subs = List.of("help", "create", "invite", "accept", "deny", "list", "warp", "leave");
+            if (args.length == 0) return subs;
+            if (args.length == 1) return filterPrefix(subs, args[0]);
+            if (args.length == 2) {
+                String p = args[1].toLowerCase(Locale.ROOT);
+                return proxy.getAllPlayers().stream()
+                        .map(Player::getUsername)
+                        .filter(n -> n != null && n.toLowerCase(Locale.ROOT).startsWith(p))
+                        .limit(20)
+                        .toList();
+            }
+            return List.of();
+        }
+    }
+
+    // =========================
+    // COMMAND: /pc (party chat)
+    // =========================
+
+    private final class PartyChatCommand implements SimpleCommand {
+        @Override
+        public void execute(Invocation invocation) {
+            CommandSource src = invocation.source();
+            if (!(src instanceof Player player)) {
+                src.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                return;
+            }
+            if (!enableSocial) {
+                player.sendMessage(Component.text("Social features are disabled.", NamedTextColor.GRAY));
+                return;
+            }
+            String[] args = invocation.arguments();
+            if (args.length < 1) {
+                player.sendMessage(Component.text("Usage: /pc <message>", NamedTextColor.RED));
+                return;
+            }
+            UUID self = player.getUniqueId();
+            String msg = String.join(" ", args).trim();
+            if (msg.isBlank()) return;
+
+            CachedParty cached = partyCacheGet(self);
+            if (cached != null) {
+                broadcastPartyChat(player, cached, msg);
+                return;
+            }
+
+            socialPartyAsync(self).whenComplete((obj, ex) -> {
+                proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                    if (proxy.getPlayer(self).isEmpty()) return;
+                    if (ex != null || obj == null) {
+                        player.sendMessage(Component.text("⚠ Party service unavailable.", NamedTextColor.RED));
+                        return;
+                    }
+                    if (!jsonBool(obj, "in_party", false)) {
+                        player.sendMessage(Component.text("You are not in a party.", NamedTextColor.RED));
+                        return;
+                    }
+                    partyCachePut(obj);
+                    CachedParty c2 = partyCacheGet(self);
+                    if (c2 == null) {
+                        player.sendMessage(Component.text("⚠ Party cache miss.", NamedTextColor.RED));
+                        return;
+                    }
+                    broadcastPartyChat(player, c2, msg);
+                }).schedule();
+            });
+        }
+
+        private void broadcastPartyChat(Player sender, CachedParty party, String msg) {
+            Component prefix = Component.text("[Party] ", NamedTextColor.LIGHT_PURPLE);
+            Component body = Component.text(sender.getUsername(), NamedTextColor.AQUA)
+                    .append(Component.text(": ", NamedTextColor.GRAY))
+                    .append(Component.text(msg, NamedTextColor.WHITE));
+            Component full = prefix.append(body);
+
+            for (UUID u : party.members()) {
+                Optional<Player> p = proxy.getPlayer(u);
+                p.ifPresent(pl -> pl.sendMessage(full));
+            }
+        }
+    }
+
+
+// LINK POLLING
+    // =========================
+
+    private void startPollingForAccess(UUID uuid) {
+        // Cancel old poll task if exists.
+        PollState old = pollTasks.remove(uuid);
+        if (old != null) {
+            try { old.task.cancel(); } catch (Exception ignored) {}
+        }
+
+        long start = System.currentTimeMillis();
+        AtomicBoolean inFlight = new AtomicBoolean(false);
+
+        ScheduledTask task = proxy.getScheduler().buildTask(this, () -> {
+            Optional<Player> p = proxy.getPlayer(uuid);
+            if (p.isEmpty()) {
+                PollState st = pollTasks.remove(uuid);
+                if (st != null) {
+                    try { st.task.cancel(); } catch (Exception ignored) {}
+                }
+                return;
+            }
+
+            long elapsedSec = (System.currentTimeMillis() - start) / 1000L;
+            if (elapsedSec >= pollTimeoutSeconds) {
+                PollState st = pollTasks.remove(uuid);
+                if (st != null) {
+                    try { st.task.cancel(); } catch (Exception ignored) {}
+                }
+                p.get().sendMessage(Component.text("⌛ Link timed out. Run /link again if needed.", NamedTextColor.YELLOW));
+                return;
+            }
+
+            if (!inFlight.compareAndSet(false, true)) return;
+
+            checkLinkStatusAsync(uuid).whenComplete((linked, ex) -> {
+                inFlight.set(false);
+
+                if (ex != null) return;
+                if (!Boolean.TRUE.equals(linked)) return;
+
+                proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                    Optional<Player> p2 = proxy.getPlayer(uuid);
+                    if (p2.isEmpty()) return;
+
+                    PollState st = pollTasks.remove(uuid);
+                    if (st != null) {
+                        try { st.task.cancel(); } catch (Exception ignored) {}
+                    }
+
+                    // Grant LP group (best-effort)
+                    maybeGrantLinkGroup(uuid);
+
+                    // Refresh access decision to pick up maintenance state.
+                    refreshAccessAsync(uuid, survivalServer, false);
+
+                    // Tell the player.
+                    p2.get().sendMessage(Component.text("✅ Linked!", NamedTextColor.GREEN));
+                    // If the server is in maintenance, the next /survival will show the reason.
+                    p2.get().sendMessage(Component.text("Use ", NamedTextColor.GRAY)
+                            .append(Component.text("/survival", NamedTextColor.AQUA))
+                            .append(Component.text(" to join.", NamedTextColor.GRAY)));
+                }).schedule();
+            });
+
+        }).repeat(pollSeconds, TimeUnit.SECONDS).schedule();
+
+        pollTasks.put(uuid, new PollState(task, inFlight, start));
+    }
+
+    // =========================
+    // ACTION QUEUE (Discord -> Bot -> Velocity)
+    // =========================
+
+    private void startActionPolling() {
+        if (actionPollTask != null) {
+            try { actionPollTask.cancel(); } catch (Exception ignored) {}
+        }
+
+        actionPollTask = proxy.getScheduler().buildTask(this, () -> {
+            if (!actionPollInFlight.compareAndSet(false, true)) return;
+
+            fetchActionsAsync().whenComplete((arr, ex) -> {
+                actionPollInFlight.set(false);
+                if (ex != null || arr == null || arr.isEmpty()) return;
+
+                for (int i = 0; i < arr.size(); i++) {
+                    JsonObject action;
+                    try {
+                        action = arr.get(i).getAsJsonObject();
+                    } catch (Exception ignore) {
+                        continue;
+                    }
+
+                    int id = jsonInt(action, "id", -1);
+                    String type = jsonStr(action, "type", jsonStr(action, "action_type", ""));
+                    type = type == null ? "" : type.trim().toUpperCase(Locale.ROOT);
+                    JsonObject payload = action.has("payload") && action.get("payload").isJsonObject()
+                            ? action.getAsJsonObject("payload")
+                            : new JsonObject();
+
+                    boolean ok;
+                    String error;
+
+                    switch (type) {
+                        case "SEND", "SEND_PLAYER" -> {
+                            ok = handleSend(payload);
+                            error = ok ? null : "failed_to_send";
+                        }
+                        case "KICK", "KICK_PLAYER" -> {
+                            ok = handleKick(payload);
+                            error = ok ? null : "failed_to_kick";
+                        }
+                        case "BROADCAST" -> {
+                            ok = handleBroadcast(payload);
+                            error = ok ? null : "failed_to_broadcast";
+                        }
+                        default -> {
+                            ok = false;
+                            error = "unknown_action_type:" + type;
+                        }
+                    }
+
+                    if (id > 0) {
+                        ackActionAsync(id, ok, error);
+                    }
+                }
+            });
+
+        }).repeat(Math.max(2, actionPollSeconds), TimeUnit.SECONDS).schedule();
+    }
+
+    private CompletableFuture<JsonArray> fetchActionsAsync() {
+        String path = renderActionPollPath();
+        byte[] body = new byte[0];
+
+        HttpRequest req;
+        try {
+            HttpRequest.Builder b = signedRequest("GET", path, body).GET();
+
+            String servers = cachedServersCsv.get();
+            if (servers != null && !servers.isBlank()) {
+                b.header(HDR_SERVERS, servers);
+            }
+
+            // Lightweight heartbeat for /status auto-detection & display
+            b.header(HDR_PLAYERS, String.valueOf(proxy.getPlayerCount()));
+            try {
+                String pv = proxy.getVersion() != null ? proxy.getVersion().getVersion() : "";
+                if (pv != null && !pv.isBlank()) {
+                    b.header(HDR_VERSION, "Velocity " + pv);
+                }
+            } catch (Exception ignored) { }
+            req = b.build();
+        } catch (Exception ex) {
+            return CompletableFuture.failedFuture(ex);
+        }
+
+        return http.sendAsync(req, HttpResponse.BodyHandlers.ofString())
+                .thenApply(res -> {
+                    if (res.statusCode() == 204) return new JsonArray();
+                    if (res.statusCode() != 200) return new JsonArray();
+
+                    String raw = res.body() == null ? "" : res.body().trim();
+                    if (raw.isEmpty()) return new JsonArray();
+
+                    // Orbis Cloud returns: {"server":"proxy","actions":[...]}
+                    // but we also tolerate: [...] and a single action object.
+                    try {
+                        var el = JsonParser.parseString(raw);
+                        if (el.isJsonArray()) {
+                            return el.getAsJsonArray();
+                        }
+                        if (el.isJsonObject()) {
+                            JsonObject obj = el.getAsJsonObject();
+                            if (obj.has("actions") && obj.get("actions").isJsonArray()) {
+                                return obj.getAsJsonArray("actions");
+                            }
+                            JsonArray one = new JsonArray();
+                            one.add(obj);
+                            return one;
+                        }
+                    } catch (Exception ignored) {}
+
+                    return new JsonArray();
+                });
+    }
+
+    private void ackActionAsync(int id, boolean ok, String error) {
+        String path = actionAckPath;
+        // Bot expects: {id, ok, error?}
+        // Only send error when ok=false to avoid polluting last_error.
+        String json;
+        if (ok) {
+            json = "{\"id\":" + id + ",\"ok\":true}";
+        } else {
+            String e = (error == null || error.isBlank()) ? "failed" : error;
+            json = "{\"id\":" + id + ",\"ok\":false,\"error\":\"" + escapeJson(e) + "\"}";
+        }
+        byte[] body = json.getBytes(StandardCharsets.UTF_8);
+
+        HttpRequest req;
+        try {
+            req = signedRequest("POST", path, body)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(body))
+                    .build();
+        } catch (Exception ex) {
+            return;
+        }
+
+        http.sendAsync(req, HttpResponse.BodyHandlers.discarding());
+    }
+
+    private boolean handleSend(JsonObject payload) {
+        String playerName = jsonStr(payload, "player", "");
+        String uuidStr = jsonStr(payload, "uuid", "");
+        String serverName = jsonStr(payload, "server", "");
+        if (serverName.isEmpty()) return false;
+
+        Optional<Player> p = Optional.empty();
+        if (!uuidStr.isBlank()) {
+            try {
+                p = proxy.getPlayer(UUID.fromString(uuidStr));
+            } catch (Exception ignored) {}
+        }
+        if (p.isEmpty() && !playerName.isBlank()) {
+            p = proxy.getPlayer(playerName);
+        }
+        if (p.isEmpty()) return false;
+
+        Optional<RegisteredServer> srv = proxy.getServer(serverName);
+        if (srv.isEmpty()) return false;
+
+        p.get().createConnectionRequest(srv.get()).fireAndForget();
+        return true;
+    }
+
+    private boolean handleKick(JsonObject payload) {
+        String playerName = jsonStr(payload, "player", "");
+        String uuidStr = jsonStr(payload, "uuid", "");
+        String reason = jsonStr(payload, "reason", "Kicked by staff");
+        Optional<Player> p = Optional.empty();
+        if (!uuidStr.isBlank()) {
+            try {
+                p = proxy.getPlayer(UUID.fromString(uuidStr));
+            } catch (Exception ignored) {}
+        }
+        if (p.isEmpty() && !playerName.isBlank()) {
+            p = proxy.getPlayer(playerName);
+        }
+        if (p.isEmpty()) return false;
+
+        p.get().disconnect(Component.text(reason, NamedTextColor.RED));
+        return true;
+    }
+
+    private boolean handleBroadcast(JsonObject payload) {
+        String message = jsonStr(payload, "message", "");
+        if (message.isEmpty()) return false;
+
+        Component c = Component.text(message, NamedTextColor.GOLD);
+        for (Player p : proxy.getAllPlayers()) {
+            p.sendMessage(c);
+        }
+        proxy.getConsoleCommandSource().sendMessage(Component.text("[Orbis] Broadcast: " + message, NamedTextColor.GRAY));
+        return true;
+    }
+
+    // =========================
+    // BOT API CALLS
+
+    private CompletableFuture<JsonObject> getJsonAsync(String path) {
+        byte[] body = new byte[0];
+        HttpRequest req;
+        try {
+            req = signedRequest("GET", path, body).GET().build();
+        } catch (Exception ex) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return http.sendAsync(req, HttpResponse.BodyHandlers.ofString())
+                .thenApply(res -> {
+                    if (res.statusCode() != 200) return null;
+                    String raw = res.body() == null ? "" : res.body().trim();
+                    if (raw.isEmpty()) return null;
+                    try {
+                        var el = JsonParser.parseString(raw);
+                        if (el.isJsonObject()) return el.getAsJsonObject();
+                    } catch (Exception ignored) {}
+                    return null;
+                })
+                .exceptionally(ignored -> null);
+    }
+
+    private CompletableFuture<JsonObject> postJsonAsync(String path, String json) {
+        byte[] body = json.getBytes(StandardCharsets.UTF_8);
+        HttpRequest req;
+        try {
+            req = signedRequest("POST", path, body)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(body))
+                    .build();
+        } catch (Exception ex) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return http.sendAsync(req, HttpResponse.BodyHandlers.ofString())
+                .thenApply(res -> {
+                    if (res.statusCode() != 200) return null;
+                    String raw = res.body() == null ? "" : res.body().trim();
+                    if (raw.isEmpty()) return null;
+                    try {
+                        var el = JsonParser.parseString(raw);
+                        if (el.isJsonObject()) return el.getAsJsonObject();
+                    } catch (Exception ignored) {}
+                    return null;
+                })
+                .exceptionally(ignored -> null);
+    }
+
+    private CompletableFuture<Void> sendPlayerSessionAsync(UUID uuid, String ign, String server, String state) {
+        if (playerSessionPath == null || playerSessionPath.isBlank()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        String s = server == null ? "" : server;
+        String st = state == null ? "online" : state;
+        String json = "{\"uuid\":\"" + uuid + "\",\"ign\":\"" + escapeJson(ign) + "\",\"server\":\"" + escapeJson(s) + "\",\"state\":\"" + escapeJson(st) + "\"}";
+        return postJsonAsync(playerSessionPath, json).thenApply(ignored -> null);
+    }
+
+    private CompletableFuture<UUID> mcResolveUuidAsync(String name) {
+        if (name == null || name.isBlank() || mcUuidPathTemplate == null || mcUuidPathTemplate.isBlank()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        String n = name.trim();
+        String path = mcUuidPathTemplate.replace("{name}", escapePath(n));
+        return getJsonAsync(path).thenApply(obj -> {
+            if (obj == null) return null;
+            String u = jsonStr(obj, "uuid", "");
+            if (u.isBlank()) return null;
+            try { return UUID.fromString(u); } catch (Exception ignored) { return null; }
+        });
+    }
+
+    private CompletableFuture<JsonObject> socialFriendsAsync(UUID uuid) {
+        if (friendsListPathTemplate == null || friendsListPathTemplate.isBlank()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        String path = friendsListPathTemplate.replace("{uuid}", uuid.toString());
+        return getJsonAsync(path);
+    }
+
+    private CompletableFuture<JsonObject> socialPartyAsync(UUID uuid) {
+        if (partyStatePathTemplate == null || partyStatePathTemplate.isBlank()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        String path = partyStatePathTemplate.replace("{uuid}", uuid.toString());
+        return getJsonAsync(path);
+    }
+
+    private CompletableFuture<JsonObject> socialPartyInvitesAsync(UUID uuid) {
+        if (partyInvitesPathTemplate == null || partyInvitesPathTemplate.isBlank()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        String path = partyInvitesPathTemplate.replace("{uuid}", uuid.toString());
+        return getJsonAsync(path);
+    }
+
+    private CachedParty partyCacheGet(UUID uuid) {
+        CachedParty c = partyCache.get(uuid);
+        if (c == null) return null;
+        if (System.currentTimeMillis() > c.expiresAtMs()) {
+            partyCache.remove(uuid);
+            return null;
+        }
+        return c;
+    }
+
+    private void partyCachePut(JsonObject state) {
+        if (state == null) return;
+        if (!state.has("in_party") || !state.get("in_party").getAsBoolean()) {
+            return;
+        }
+        String partyId = jsonStr(state, "party_id", "");
+        String leaderStr = jsonStr(state, "leader_uuid", "");
+        UUID leader = null;
+        try { leader = UUID.fromString(leaderStr); } catch (Exception ignored) {}
+
+        java.util.ArrayList<UUID> members = new java.util.ArrayList<>();
+        if (state.has("members") && state.get("members").isJsonArray()) {
+            try {
+                JsonArray arr = state.getAsJsonArray("members");
+                for (var el : arr) {
+                    if (el == null || !el.isJsonObject()) continue;
+                    String su = jsonStr(el.getAsJsonObject(), "uuid", "");
+                    if (su.isBlank()) continue;
+                    try { members.add(UUID.fromString(su)); } catch (Exception ignored) {}
+                }
+            } catch (Exception ignored) { }
+        }
+        if (members.isEmpty()) return;
+
+        long exp = System.currentTimeMillis() + (socialCacheSeconds * 1000L);
+        CachedParty c = new CachedParty(partyId, leader, java.util.List.copyOf(members), exp);
+        for (UUID u : members) {
+            partyCache.put(u, c);
+        }
+    }
+
+    // =========================
+
+    private CompletableFuture<AccessDecision> checkAccessAsync(UUID uuid, String serverName) {
+        if (cloudCircuitOpen()) {
+            CachedDecision cd = accessCache.get(uuid);
+            if (cd != null && cd.expiresAtMs() > System.currentTimeMillis()) {
+                return CompletableFuture.completedFuture(new AccessDecision(cd.allowed(), cd.maintenance()));
+            }
+            return CompletableFuture.completedFuture(new AccessDecision(false, false));
+        }
+        String path = renderPath(accessCheckPathTemplate, uuid, serverName);
+        byte[] body = new byte[0];
+
+        HttpRequest req;
+        try {
+            req = signedRequest("GET", path, body).GET().build();
+        } catch (Exception ex) {
+            return CompletableFuture.completedFuture(new AccessDecision(false, false));
+        }
+
+        return http.sendAsync(req, HttpResponse.BodyHandlers.ofString())
+                .thenApply(res -> {
+                    cloudNoteSuccess();
+                    if (res.statusCode() != 200) return new AccessDecision(false, false);
+                    JsonObject obj = JsonParser.parseString(res.body()).getAsJsonObject();
+                    boolean allowed = jsonBool(obj, "allowed", false)
+                            || jsonBool(obj, "survival_access", false)
+                            || jsonBool(obj, "linked", false);
+                    boolean maintenance = jsonBool(obj, "maintenance", false);
+                    return new AccessDecision(allowed, maintenance);
+                })
+                .exceptionally(ignored -> { cloudNoteFailure(); return new AccessDecision(false, false); });
+    }
+
+    private CompletableFuture<Boolean> checkLinkStatusAsync(UUID uuid) {
+        if (cloudCircuitOpen()) return CompletableFuture.completedFuture(false);
+        String path = renderPath(linkStatusPathTemplate, uuid, survivalServer);
+        byte[] body = new byte[0];
+
+        HttpRequest req;
+        try {
+            req = signedRequest("GET", path, body).GET().build();
+        } catch (Exception ex) {
+            return CompletableFuture.completedFuture(false);
+        }
+
+        return http.sendAsync(req, HttpResponse.BodyHandlers.ofString())
+                .thenApply(res -> {
+                    if (res.statusCode() != 200) { cloudNoteFailure(); return false; }
+                    cloudNoteSuccess();
+                    JsonObject obj = JsonParser.parseString(res.body()).getAsJsonObject();
+                    return jsonBool(obj, "survival_access", false)
+                            || jsonBool(obj, "linked", false)
+                            || jsonBool(obj, "allowed", false);
+                })
+                .exceptionally(ignored -> { cloudNoteFailure(); return false; });
+    }
+
+    private CompletableFuture<String> createLinkCodeAsync(UUID uuid, String ign) {
+        String path = linkCreatePath;
+        String json = "{\"uuid\":\"" + uuid + "\",\"ign\":\"" + escapeJson(ign) + "\"}";
+        byte[] body = json.getBytes(StandardCharsets.UTF_8);
+
+        HttpRequest req;
+        try {
+            req = signedRequest("POST", path, body)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(body))
+                    .build();
+        } catch (Exception ex) {
+            return CompletableFuture.completedFuture(null);
+        }
+
+        return http.sendAsync(req, HttpResponse.BodyHandlers.ofString())
+                .thenApply(res -> {
+                    if (res.statusCode() != 200) return null;
+                    JsonObject obj = JsonParser.parseString(res.body()).getAsJsonObject();
+                    return jsonStr(obj, "code", null);
+                })
+                .exceptionally(ignored -> null);
+    }
+
+
+    private CompletableFuture<JsonObject> maintenanceModeAsync(String server, String mode, UUID actorUuid, String reason) {
+        String path = maintenanceModePath;
+        if (path == null || path.isBlank()) {
+            return CompletableFuture.completedFuture(null);
+        }
+
+        String json = "{\"server\":\"" + escapeJson(server) + "\",\"mode\":\"" + escapeJson(mode) + "\",\"actor_uuid\":\"" + actorUuid + "\"";
+        if (reason != null && !reason.isBlank()) {
+            json += ",\"reason\":\"" + escapeJson(reason) + "\"";
+        }
+        json += "}";
+
+        byte[] body = json.getBytes(StandardCharsets.UTF_8);
+
+        HttpRequest req;
+        try {
+            req = signedRequest("POST", path, body)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(body))
+                    .build();
+        } catch (Exception ex) {
+            return CompletableFuture.completedFuture(null);
+        }
+
+        return http.sendAsync(req, HttpResponse.BodyHandlers.ofString())
+                .thenApply(res -> {
+                    if (res.statusCode() != 200) return null;
+                    String raw = res.body() == null ? "" : res.body().trim();
+                    if (raw.isEmpty()) return null;
+                    try {
+                        var el = JsonParser.parseString(raw);
+                        if (el.isJsonObject()) return el.getAsJsonObject();
+                    } catch (Exception ignored) {}
+                    return null;
+                })
+                .exceptionally(ignored -> null);
+    }
+
+    private void refreshAccessAsync(UUID uuid, String serverName, boolean connectIfAllowed) {
+        checkAccessAsync(uuid, serverName).whenComplete((dec, ex) -> {
+            boolean ok = ex == null && dec != null && dec.allowed();
+            boolean maint = (dec != null && dec.maintenance());
+
+            // Cache result.
+            // If maintenance is on, keep cache short so toggles propagate quickly.
+            int ttl = ok ? accessCacheSeconds : accessNegativeCacheSeconds;
+            if (maint) ttl = Math.min(ttl, 5);
+            putAccessCache(uuid, ok, maint, ttl);
+
+            if (!connectIfAllowed) return;
+
+            proxy.getScheduler().buildTask(this, () -> {
+                Optional<Player> p = proxy.getPlayer(uuid);
+                if (p.isEmpty()) return;
+
+                if (maint && !p.get().hasPermission(maintenanceBypassPermission)) {
+                    sendGateMessageThrottled(p.get(), GateReason.MAINTENANCE);
+                    return;
+                }
+
+                if (!ok) {
+                    sendGateMessageThrottled(p.get(), GateReason.LINK_REQUIRED);
+                    return;
+                }
+
+                Optional<RegisteredServer> srv = proxy.getServer(serverName);
+                if (srv.isEmpty()) return;
+
+                p.get().createConnectionRequest(srv.get()).fireAndForget();
+            }).schedule();
+        });
+    }
+
+    private void putAccessCache(UUID uuid, boolean allowed, boolean maintenance, int seconds) {
+        long exp = System.currentTimeMillis() + (Math.max(1, seconds) * 1000L);
+        accessCache.put(uuid, new CachedDecision(allowed, maintenance, exp));
+    }
+
+    private String renderActionPollPath() {
+        String p = actionPollPathTemplate;
+        p = p.replace("{proxy}", escapePath(proxyActionName));
+        p = p.replace("{limit}", Integer.toString(Math.max(1, actionPollLimit)));
+        return p;
+    }
+
+    private static String renderPath(String template, UUID uuid, String serverName) {
+        String p = template;
+        p = p.replace("{uuid}", uuid.toString());
+        p = p.replace("{server}", escapePath(serverName));
+        p = p.replace("{survival}", "survival");
+        p = p.replace("{proxy}", "proxy");
+        return p;
+    }
+
+    private static String escapePath(String s) {
+        if (s == null) return "";
+        String cleaned = s.replace("..", "")
+                .replace("/", "")
+                .replace("\\", "")
+                .trim();
+        try {
+            return java.net.URLEncoder.encode(cleaned, StandardCharsets.UTF_8).replace("+", "%20");
+        } catch (Exception ignored) {
+            return cleaned.replace(" ", "");
+        }
+    }
+
+    // =========================
+    // SIGNATURE v2
+    // =========================
+
+    private HttpRequest.Builder signedRequest(String method, String pathAndQuery, byte[] bodyBytes) throws Exception {
+        String m = method.toUpperCase(Locale.ROOT);
+        String nonce = UUID.randomUUID().toString();
+        long ts = System.currentTimeMillis() / 1000L;
+        String bodyHash = sha256Hex(bodyBytes);
+
+        // Canonical: ts.nonce.METHOD.pathAndQuery.bodyHash
+        String canon = ts + "." + nonce + "." + m + "." + pathAndQuery + "." + bodyHash;
+        String sig = hmacHex(canon);
+
+        return HttpRequest.newBuilder()
+                .uri(URI.create(botBaseUrl + pathAndQuery))
+                .timeout(apiTimeout)
+                .header("User-Agent", "OrbisProxyLink/1.2.0")
+                .header("X-Orbis-KeyId", keyId)
+                .header(HDR_TS, String.valueOf(ts))
+                .header(HDR_NONCE, nonce)
+                .header(HDR_SIG, sig);
+    }
+
+    private String hmacHex(String msg) throws Exception {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(sharedSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        return bytesToHex(mac.doFinal(msg.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private static String sha256Hex(byte[] body) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        return bytesToHex(md.digest(body));
+    }
+
+    private static boolean jsonBool(JsonObject obj, String key, boolean def) {
+        return obj != null && obj.has(key) && !obj.get(key).isJsonNull() ? obj.get(key).getAsBoolean() : def;
+    }
+
+    private static String jsonStr(JsonObject obj, String key, String def) {
+        return obj != null && obj.has(key) && !obj.get(key).isJsonNull() ? obj.get(key).getAsString() : def;
+    }
+
+    private static int jsonInt(JsonObject obj, String key, int def) {
+        return obj != null && obj.has(key) && !obj.get(key).isJsonNull() ? obj.get(key).getAsInt() : def;
+    }
+
+    private static String bytesToHex(byte[] b) {
+        StringBuilder sb = new StringBuilder(b.length * 2);
+        for (byte v : b) sb.append(String.format("%02x", v));
+        return sb.toString();
+    }
+
+    private static String escapeJson(String s) {
+        return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+}

@@ -24,11 +24,8 @@ import java.io.OutputStreamWriter;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
-import java.net.URLEncoder;
 import java.net.http.HttpRequest;
-import java.net.URLEncoder;
 import java.net.http.HttpResponse;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -47,12 +44,32 @@ public final class OrbisPaperAgent extends JavaPlugin implements CommandExecutor
     private String serverName;
     private String botBaseUrl;
     private String sharedSecret;
+    private String keyId;
 
     private int pollSeconds;
     private int maxActionsPerPoll;
     private int heartbeatSeconds;
 
-    private List<String> denyPrefixes = List.of();
+    // Command throttle (prevents scheduling huge batches to run in one tick)
+private boolean throttleEnabled;
+private int maxCommandsPerTick;
+private int commandQueueMaxSize;
+private int commandTimeoutSeconds;
+
+private final java.util.concurrent.ConcurrentLinkedQueue<QueuedCommand> commandQueue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+private volatile int commandQueueSize = 0;
+
+private static final class QueuedCommand {
+    final String command;
+    final java.util.concurrent.CompletableFuture<Boolean> future;
+
+    QueuedCommand(String command, java.util.concurrent.CompletableFuture<Boolean> future) {
+        this.command = command;
+        this.future = future;
+    }
+}
+
+private List<String> denyPrefixes = List.of();
     private List<String> allowPrefixes = List.of();
 
     private Map<String, List<String>> macros = Map.of();
@@ -116,18 +133,26 @@ public final class OrbisPaperAgent extends JavaPlugin implements CommandExecutor
         }
 
         // Poll loop
-        Bukkit.getScheduler().runTaskTimerAsynchronously(this, this::pollTickSafe, 20L, 20L * Math.max(1, pollSeconds));
+                // Poll loop (async scheduler; Folia-safe)
+        OrbisSchedulers.runAsyncFixedRateSeconds(this, this::pollTickSafe, 1L, Math.max(1L, pollSeconds));
+
+// Command throttle (runs on main thread)
+        if (throttleEnabled) {
+                        OrbisSchedulers.runGlobalFixedRateTicks(this, this::drainCommandQueueTick, 1L, 1L);
+}
 
         // Optional heartbeat loop (best-effort)
         if (heartbeatSeconds > 0) {
-            Bukkit.getScheduler().runTaskTimerAsynchronously(this, this::heartbeatTickSafe, 20L, 20L * heartbeatSeconds);
-        }
+                        OrbisSchedulers.runAsyncFixedRateSeconds(this, this::heartbeatTickSafe, 1L, heartbeatSeconds);
+}
 
         getLogger().info("Enabled OrbisPaperAgent v" + getDescription().getVersion() + " for serverName=" + serverName);
     }
 
     @Override
     public void onDisable() {
+        // Prevent duplicate timers after /reload and ensure Folia schedulers are stopped.
+        OrbisSchedulers.cancelAll(this);
         try {
             if (executed != null) executed.save();
         } catch (Exception ignored) {}
@@ -141,6 +166,7 @@ public final class OrbisPaperAgent extends JavaPlugin implements CommandExecutor
         this.botBaseUrl = envOr("ORBIS_BOT_URL", getConfig().getString("botBaseUrl", "http://127.0.0.1:8765")).trim();
         this.sharedSecret = envOr("ORBIS_SHARED_SECRET", getConfig().getString("sharedSecret", "CHANGE_ME")).trim();
 
+        this.keyId = envOr("ORBIS_KEY_ID", getConfig().getString("keyId", "")).trim();
         this.pollSeconds = clamp(getConfig().getInt("pollSeconds", 2), 1, 60);
         this.maxActionsPerPoll = clamp(getConfig().getInt("maxActionsPerPoll", 10), 1, 50);
         this.heartbeatSeconds = clamp(getConfig().getInt("heartbeatSeconds", 30), 0, 600);
@@ -198,6 +224,22 @@ public final class OrbisPaperAgent extends JavaPlugin implements CommandExecutor
             // ignore
         }
     }
+
+private void drainCommandQueueTick() {
+    int limit = Math.max(1, maxCommandsPerTick);
+    for (int i = 0; i < limit; i++) {
+        QueuedCommand qc = commandQueue.poll();
+        if (qc == null) return;
+        commandQueueSize = Math.max(0, commandQueueSize - 1);
+
+        try {
+            boolean ok = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), qc.command);
+            qc.future.complete(ok);
+        } catch (Throwable t) {
+            qc.future.completeExceptionally(t);
+        }
+    }
+}
 
     private void pollTick() {
         long now = System.currentTimeMillis();
@@ -351,17 +393,26 @@ public final class OrbisPaperAgent extends JavaPlugin implements CommandExecutor
         }
 
         CompletableFuture<Boolean> fut = new CompletableFuture<>();
-        String finalCmd = cmd;
-        Bukkit.getScheduler().runTask(this, () -> {
-            try {
-                boolean ok = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), finalCmd);
-                fut.complete(ok);
-            } catch (Throwable t) {
-                fut.completeExceptionally(t);
-            }
-        });
+String finalCmd = cmd;
 
-        boolean ok = fut.get(10, TimeUnit.SECONDS);
+if (throttleEnabled) {
+    if (commandQueueSize >= commandQueueMaxSize) {
+        return ActionResult.fail("Command queue full (try again shortly)");
+    }
+    commandQueue.add(new QueuedCommand(finalCmd, fut));
+    commandQueueSize++;
+} else {
+    OrbisSchedulers.runGlobalNow(this, () -> {
+        try {
+            boolean ok = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), finalCmd);
+            fut.complete(ok);
+        } catch (Throwable t) {
+            fut.completeExceptionally(t);
+        }
+    });
+}
+
+boolean ok = fut.get(commandTimeoutSeconds, TimeUnit.SECONDS);
         return ok ? ActionResult.ok("ran: " + trim(finalCmd, 160)) : ActionResult.fail("Command returned false");
     }
 
@@ -429,7 +480,7 @@ public final class OrbisPaperAgent extends JavaPlugin implements CommandExecutor
         }
 
         String tName = target.getName();
-        Bukkit.getScheduler().runTask(this, () -> {
+        OrbisSchedulers.runGlobalNow(this, () -> {
             Bukkit.getBanList(org.bukkit.BanList.Type.NAME)
                     .addBan(tName, reason.isEmpty() ? null : reason, null, "orbis");
             Player online = Bukkit.getPlayerExact(tName);
@@ -458,7 +509,7 @@ public final class OrbisPaperAgent extends JavaPlugin implements CommandExecutor
         }
 
         String finalName = tName;
-        Bukkit.getScheduler().runTask(this, () -> {
+        OrbisSchedulers.runGlobalNow(this, () -> {
             Bukkit.getBanList(org.bukkit.BanList.Type.NAME).pardon(finalName);
         });
 
@@ -488,7 +539,7 @@ public final class OrbisPaperAgent extends JavaPlugin implements CommandExecutor
         List<String> remove = getStringList(payload, "remove");
 
         CompletableFuture<ActionResult> fut = new CompletableFuture<>();
-        Bukkit.getScheduler().runTask(this, () -> {
+        OrbisSchedulers.runGlobalNow(this, () -> {
             try {
                 Bukkit.setWhitelist(enabled);
 
@@ -669,7 +720,7 @@ public final class OrbisPaperAgent extends JavaPlugin implements CommandExecutor
 
         sender.sendMessage(color("&7Updating maintenance mode..."));
 
-        Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+        OrbisSchedulers.runAsyncNow(this, () -> {
             try {
                 JsonObject body = new JsonObject();
                 body.addProperty("server", serverName);
@@ -695,10 +746,10 @@ public final class OrbisPaperAgent extends JavaPlugin implements CommandExecutor
                 boolean maint = out.has("maintenance") && out.get("maintenance").getAsBoolean();
 
                 String msg = "&bMaintenance&7 for &f" + serverName + "&7: " + (maint ? "&aON" : "&cOFF");
-                Bukkit.getScheduler().runTask(this, () -> sender.sendMessage(color(msg)));
+                OrbisSchedulers.runGlobalNow(this, () -> sender.sendMessage(color(msg)));
 
             } catch (Exception e) {
-                Bukkit.getScheduler().runTask(this, () -> sender.sendMessage(color("&cMaintenance update failed: &7" + e.getMessage())));
+                OrbisSchedulers.runGlobalNow(this, () -> sender.sendMessage(color("&cMaintenance update failed: &7" + e.getMessage())));
             }
         });
 
@@ -798,10 +849,13 @@ public final class OrbisPaperAgent extends JavaPlugin implements CommandExecutor
         String canon = ts + "." + nonce + "." + method.toUpperCase(Locale.ROOT) + "." + path + "." + bodyHash;
         String sig = hmacHex(sharedSecret, canon);
 
-        HttpRequest.Builder b = HttpRequest.newBuilder(uri)
-                .header("X-Orbis-Ts", String.valueOf(ts))
-                .header("X-Orbis-Nonce", nonce)
-                .header("X-Orbis-Sig", sig);
+        HttpRequest.Builder b = HttpRequest.newBuilder(uri);
+if (keyId != null && !keyId.isBlank()) {
+    b.header("X-Orbis-KeyId", keyId);
+}
+b.header("X-Orbis-Ts", String.valueOf(ts))
+        .header("X-Orbis-Nonce", nonce)
+        .header("X-Orbis-Sig", sig);
 
         // Metrics headers used by Cloud /status
         attachMetricsHeaders(b);

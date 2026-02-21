@@ -1,0 +1,378 @@
+--- a/orbis-paper-agent/src/main/java/net/orbis/OrbisPaperAgent.java
++++ b/orbis-paper-agent/src/main/java/net/orbis/OrbisPaperAgent.java
+@@ -133,23 +133,26 @@
+         }
+ 
+         // Poll loop
+-        Bukkit.getScheduler().runTaskTimerAsynchronously(this, this::pollTickSafe, 20L, 20L * Math.max(1, pollSeconds));
+-
+-        // Command throttle (runs on main thread)
++                // Poll loop (async scheduler; Folia-safe)
++        OrbisSchedulers.runAsyncFixedRateSeconds(this, this::pollTickSafe, 1L, Math.max(1L, pollSeconds));
++
++// Command throttle (runs on main thread)
+         if (throttleEnabled) {
+-            Bukkit.getScheduler().runTaskTimer(this, this::drainCommandQueueTick, 1L, 1L);
+-        }
++                        OrbisSchedulers.runGlobalFixedRateTicks(this, this::drainCommandQueueTick, 1L, 1L);
++}
+ 
+         // Optional heartbeat loop (best-effort)
+         if (heartbeatSeconds > 0) {
+-            Bukkit.getScheduler().runTaskTimerAsynchronously(this, this::heartbeatTickSafe, 20L, 20L * heartbeatSeconds);
+-        }
++                        OrbisSchedulers.runAsyncFixedRateSeconds(this, this::heartbeatTickSafe, 1L, heartbeatSeconds);
++}
+ 
+         getLogger().info("Enabled OrbisPaperAgent v" + getDescription().getVersion() + " for serverName=" + serverName);
+     }
+ 
+     @Override
+     public void onDisable() {
++        // Prevent duplicate timers after /reload and ensure Folia schedulers are stopped.
++        OrbisSchedulers.cancelAll(this);
+         try {
+             if (executed != null) executed.save();
+         } catch (Exception ignored) {}
+@@ -399,7 +402,7 @@
+     commandQueue.add(new QueuedCommand(finalCmd, fut));
+     commandQueueSize++;
+ } else {
+-    Bukkit.getScheduler().runTask(this, () -> {
++    OrbisSchedulers.runGlobalNow(this, () -> {
+         try {
+             boolean ok = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), finalCmd);
+             fut.complete(ok);
+@@ -477,7 +480,7 @@
+         }
+ 
+         String tName = target.getName();
+-        Bukkit.getScheduler().runTask(this, () -> {
++        OrbisSchedulers.runGlobalNow(this, () -> {
+             Bukkit.getBanList(org.bukkit.BanList.Type.NAME)
+                     .addBan(tName, reason.isEmpty() ? null : reason, null, "orbis");
+             Player online = Bukkit.getPlayerExact(tName);
+@@ -506,7 +509,7 @@
+         }
+ 
+         String finalName = tName;
+-        Bukkit.getScheduler().runTask(this, () -> {
++        OrbisSchedulers.runGlobalNow(this, () -> {
+             Bukkit.getBanList(org.bukkit.BanList.Type.NAME).pardon(finalName);
+         });
+ 
+@@ -536,7 +539,7 @@
+         List<String> remove = getStringList(payload, "remove");
+ 
+         CompletableFuture<ActionResult> fut = new CompletableFuture<>();
+-        Bukkit.getScheduler().runTask(this, () -> {
++        OrbisSchedulers.runGlobalNow(this, () -> {
+             try {
+                 Bukkit.setWhitelist(enabled);
+ 
+@@ -717,7 +720,7 @@
+ 
+         sender.sendMessage(color("&7Updating maintenance mode..."));
+ 
+-        Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
++        OrbisSchedulers.runAsyncNow(this, () -> {
+             try {
+                 JsonObject body = new JsonObject();
+                 body.addProperty("server", serverName);
+@@ -743,10 +746,10 @@
+                 boolean maint = out.has("maintenance") && out.get("maintenance").getAsBoolean();
+ 
+                 String msg = "&bMaintenance&7 for &f" + serverName + "&7: " + (maint ? "&aON" : "&cOFF");
+-                Bukkit.getScheduler().runTask(this, () -> sender.sendMessage(color(msg)));
++                OrbisSchedulers.runGlobalNow(this, () -> sender.sendMessage(color(msg)));
+ 
+             } catch (Exception e) {
+-                Bukkit.getScheduler().runTask(this, () -> sender.sendMessage(color("&cMaintenance update failed: &7" + e.getMessage())));
++                OrbisSchedulers.runGlobalNow(this, () -> sender.sendMessage(color("&cMaintenance update failed: &7" + e.getMessage())));
+             }
+         });
+ 
+
+--- a/orbis-paper-agent/src/main/java/net/orbis/OrbisSchedulers.java
++++ b/orbis-paper-agent/src/main/java/net/orbis/OrbisSchedulers.java
+@@ -0,0 +1,122 @@
++package net.orbis;
++
++import org.bukkit.Bukkit;
++import org.bukkit.Location;
++import org.bukkit.entity.Entity;
++import org.bukkit.plugin.Plugin;
++
++import java.util.Objects;
++import java.util.concurrent.TimeUnit;
++
++/**
++ * Folia-safe scheduling wrapper.
++ *
++ * Design goals:
++ *  - Single API for Paper + Folia (Paper internally emulates these schedulers).
++ *  - Keep server-thread work on the GlobalRegionScheduler.
++ *  - Keep I/O and network work on the AsyncScheduler.
++ *  - Provide opt-in helpers for Region/Entity scheduling for future development.
++ *
++ * References:
++ *  - Paper docs: "Supporting Paper and Folia" (Schedulers + isFolia detection)
++ */
++public final class OrbisSchedulers {
++
++    private OrbisSchedulers() {}
++
++    /** Detect Folia at runtime (works on Paper too, but returns false). */
++    public static boolean isFolia() {
++        try {
++            Class.forName("io.papermc.paper.threadedregions.RegionizedServer");
++            return true;
++        } catch (ClassNotFoundException e) {
++            return false;
++        }
++    }
++
++    // -------------------------
++    // Global (server) scheduler
++    // -------------------------
++
++    /** Run on the global region (console commands, misc global state). */
++    public static void runGlobalNow(final Plugin plugin, final Runnable run) {
++        Objects.requireNonNull(plugin, "plugin");
++        Objects.requireNonNull(run, "run");
++        Bukkit.getGlobalRegionScheduler().execute(plugin, run);
++    }
++
++    /** Run repeating on global region, tick-based. */
++    public static void runGlobalFixedRateTicks(final Plugin plugin, final Runnable run,
++                                               final long initialDelayTicks, final long periodTicks) {
++        Objects.requireNonNull(plugin, "plugin");
++        Objects.requireNonNull(run, "run");
++        Bukkit.getGlobalRegionScheduler().runAtFixedRate(plugin, task -> run.run(), initialDelayTicks, periodTicks);
++    }
++
++    /** Cancel all global region tasks owned by this plugin. */
++    public static void cancelGlobal(final Plugin plugin) {
++        Objects.requireNonNull(plugin, "plugin");
++        Bukkit.getGlobalRegionScheduler().cancelTasks(plugin);
++    }
++
++    // -------------------------
++    // Async scheduler
++    // -------------------------
++
++    /** Run asynchronously immediately (HTTP, DB, disk, JSON, hashing). */
++    public static void runAsyncNow(final Plugin plugin, final Runnable run) {
++        Objects.requireNonNull(plugin, "plugin");
++        Objects.requireNonNull(run, "run");
++        Bukkit.getAsyncScheduler().runNow(plugin, task -> run.run());
++    }
++
++    /** Run asynchronously at fixed rate in seconds. */
++    public static void runAsyncFixedRateSeconds(final Plugin plugin, final Runnable run,
++                                                final long initialDelaySeconds, final long periodSeconds) {
++        Objects.requireNonNull(plugin, "plugin");
++        Objects.requireNonNull(run, "run");
++        Bukkit.getAsyncScheduler().runAtFixedRate(plugin, task -> run.run(), initialDelaySeconds, periodSeconds, TimeUnit.SECONDS);
++    }
++
++    /** Cancel all async tasks owned by this plugin. */
++    public static void cancelAsync(final Plugin plugin) {
++        Objects.requireNonNull(plugin, "plugin");
++        Bukkit.getAsyncScheduler().cancelTasks(plugin);
++    }
++
++    // -------------------------
++    // Region / Entity helpers
++    // -------------------------
++
++    /**
++     * Run on the owning region of the given location (block/chunk/world state).
++     * Do NOT use this for entities; use {@link #runOnEntityNextTick(Plugin, Entity, Runnable)}.
++     */
++    public static void runAtLocation(final Plugin plugin, final Location location, final Runnable run) {
++        Objects.requireNonNull(plugin, "plugin");
++        Objects.requireNonNull(location, "location");
++        Objects.requireNonNull(run, "run");
++        Bukkit.getRegionScheduler().execute(plugin, location, run);
++    }
++
++    /** Run on the owning region of the entity, next tick. */
++    public static boolean runOnEntityNextTick(final Plugin plugin, final Entity entity, final Runnable run) {
++        Objects.requireNonNull(plugin, "plugin");
++        Objects.requireNonNull(entity, "entity");
++        Objects.requireNonNull(run, "run");
++        // Delay values < 1 are treated as 1 tick per API docs.
++        return entity.getScheduler().execute(plugin, run, null, 1L);
++    }
++
++    // -------------------------
++    // Convenience: cancel all
++    // -------------------------
++
++    /** Cancel all known task types for this plugin. */
++    public static void cancelAll(final Plugin plugin) {
++        try { cancelAsync(plugin); } catch (Throwable ignored) {}
++        try { cancelGlobal(plugin); } catch (Throwable ignored) {}
++        // If any legacy BukkitScheduler tasks exist (older builds), cancel them too.
++        try { Bukkit.getScheduler().cancelTasks(plugin); } catch (Throwable ignored) {}
++    }
++}
+
+--- a/docs/FOLIA_SUPPORT.md
++++ b/docs/FOLIA_SUPPORT.md
+@@ -0,0 +1,95 @@
++# Paper + Folia Support (Development Rules)
++
++This repo is designed to run cleanly on **Paper** today and switch to **Folia** later without large rewrites.
++
++Paper provides Folia-compatible schedulers and will internally handle them when running on Paper. The rule is simple:
++
++> **Never depend on "the main thread".**  
++> Always schedule work using the correct scheduler type.
++
++Reference: Paper docs, "Supporting Paper and Folia".  
++- Schedulers and detection: https://docs.papermc.io/paper/dev/folia-support/  
++- API Javadoc: https://jd.papermc.io/paper/
++
++---
++
++## 0) The golden constraints
++
++### ✅ Allowed patterns (future-proof)
++- **Global scheduler**: console commands, global lists, misc server state not tied to a location.
++- **Region scheduler**: block/chunk/world changes at a specific `Location`.
++- **Entity scheduler**: changes on a specific `Entity` or `Player` (follows teleports).
++- **Async scheduler**: HTTP, database, disk I/O, crypto, JSON, CPU compute.
++
++### ❌ Avoid patterns (will break or degrade on Folia)
++- Using `Bukkit.getScheduler().runTask*` / CraftScheduler directly for "main thread" execution.
++- Touching world/entity state from async contexts.
++- Global scans or mass operations (especially per-tick or over many chunks).
++
++---
++
++## 1) Orbis scheduler wrapper (mandatory)
++
++We added `net.orbis.OrbisSchedulers` as the single point of scheduling.
++
++Use it everywhere:
++
++- `OrbisSchedulers.runGlobalNow(plugin, runnable)`
++- `OrbisSchedulers.runGlobalFixedRateTicks(plugin, runnable, initialDelayTicks, periodTicks)`
++- `OrbisSchedulers.runAsyncNow(plugin, runnable)`
++- `OrbisSchedulers.runAsyncFixedRateSeconds(plugin, runnable, initialDelaySeconds, periodSeconds)`
++- `OrbisSchedulers.runAtLocation(plugin, location, runnable)`
++- `OrbisSchedulers.runOnEntityNextTick(plugin, entity, runnable)`
++
++Why: one API surface, fewer footguns, and Paper will emulate the behavior while you remain Folia-ready.
++
++---
++
++## 2) Thread ownership rules (what to do when)
++
++### World / blocks
++- Always schedule via **region scheduler** using the **Location** you are modifying:
++  - `OrbisSchedulers.runAtLocation(plugin, location, () -> { ... })`
++
++### Players / entities
++- Always schedule via **entity scheduler**:
++  - `OrbisSchedulers.runOnEntityNextTick(plugin, player, () -> { ... })`
++
++### Network & storage
++- Always async:
++  - `OrbisSchedulers.runAsyncNow(plugin, () -> httpCall())`
++
++---
++
++## 3) Safe state patterns (so you don't fight Folia)
++
++- Store `UUID`s, not `Player` references, across async boundaries.
++- Cache computed values (avoid re-fetching on every join).
++- Use bounded queues (backpressure) for tasks that can spike (commands, webhooks).
++- If you need to "respond" to a player after async work:
++  1) do async work
++  2) schedule a follow-up on entity/global scheduler to send messages or apply changes
++
++---
++
++## 4) Folia detection (rarely needed)
++
++You usually don't need branching logic. If you do, use:
++
++`OrbisSchedulers.isFolia()`
++
++But prefer behavior that is correct on both.
++
++---
++
++## 5) Review checklist for any new feature
++
++Before merging new code, verify:
++
++- [ ] No `Bukkit.getScheduler()` usage in new code.
++- [ ] All I/O and HTTP happens via async scheduler.
++- [ ] All entity operations are scheduled via entity scheduler.
++- [ ] All block/world operations are scheduled via region scheduler.
++- [ ] No mass per-tick loops. Any repeating work is bounded and has backpressure.
++- [ ] Reload safety: tasks cancel on disable (`OrbisSchedulers.cancelAll(plugin)`).
++
+
+--- a/docs/BUILD_AND_SETUP.md
++++ b/docs/BUILD_AND_SETUP.md
+@@ -202,3 +202,7 @@
+    - Discord role sync applied (if mapped)
+    - Server action queued + executed (if a Paper Agent is connected)
+ 
++
++
++## Paper → Folia readiness
++This bundle is Folia-ready at the code level. Read `docs/FOLIA_SUPPORT.md` for the required development rules and scheduler usage.
+
+--- a/docs/SYSTEM_STATUS_AND_GOALS.md
++++ b/docs/SYSTEM_STATUS_AND_GOALS.md
+@@ -133,3 +133,8 @@
+ 4) **Tight security boundaries**: per-component keys, scoped permissions, replay protections, auditable actions.
+ 5) **Minimal UI, maximal clarity**: store and Discord outputs share the same visual language.
+ 
++
++
++## Folia readiness
++- OrbisPaperAgent uses Paper/Folia schedulers via `net.orbis.OrbisSchedulers` (async + global), so migrating the backend server from Paper to Folia does not require a rewrite of the agent timing model.
++- Future gameplay plugins must follow `docs/FOLIA_SUPPORT.md` to remain compatible.
+
+--- a/docs/ROADMAP_50.md
++++ b/docs/ROADMAP_50.md
+@@ -231,3 +231,8 @@
+ Goal → stable releases only  
+ Deliverable → release checklist, automated tests, staging verification.
+ 
++
++
++### Folia lane (ongoing)
++- Ensure all new server-side code follows `docs/FOLIA_SUPPORT.md`.
++- Maintain the OrbisSchedulers wrapper as the single scheduling API.
+
+--- a/README.md
++++ b/README.md
+@@ -17,3 +17,7 @@
+ ## Interactive configuration
+ - tools/configure_orbis.py
+ 
++
++
++## Paper + Folia support
++Development rules and scheduling patterns live in `docs/FOLIA_SUPPORT.md`.
+
+--- a/ROLL_OUT_CHECKLIST.md
++++ b/ROLL_OUT_CHECKLIST.md
+@@ -185,3 +185,9 @@
+ - Wrong server binding (agent key only allowed for `survival`)
+ - Action created for different server than agent polls
+ 
++
++
++## Folia readiness check
++- [ ] No new BukkitScheduler usage; use `net.orbis.OrbisSchedulers`.
++- [ ] Any entity/world changes scheduled correctly (entity/region).
++- [ ] Any I/O is async (AsyncScheduler).

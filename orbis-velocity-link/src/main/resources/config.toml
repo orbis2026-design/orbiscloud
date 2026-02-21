@@ -9,6 +9,9 @@ bot_base_url = "http://127.0.0.1:8765"
 # Same secret as API_SHARED_SECRET in your bot .env
 shared_secret = "CHANGE_THIS_TO_MATCH_BOT"
 
+# Auth key id (maps to ORBIS_KEYRING_JSON in Orbis Cloud)
+key_id = "proxy"
+
 # Server IDs from velocity.toml
 hub_server = "lobby"
 survival_server = "survival"
@@ -58,3 +61,25 @@ maintenance_mode_path = "/maintenance/mode"
 
 # Permission required to use /maintenance in-game.
 maintenance_manage_permission = "orbis.maintenance.manage"
+
+# Social (friends + parties + presence -> Cloud)
+enable_social = true
+social_cache_seconds = 5
+player_session_path = "/player/session"
+
+# Simple MC lookup endpoints (Cloud)
+mc_uuid_path_template = "/mc/uuid/{name}"
+
+# Friends endpoints (Cloud)
+friends_list_path_template = "/social/friends/{uuid}"
+friends_request_path = "/social/friends/request"
+friends_respond_path = "/social/friends/respond"
+friends_block_path = "/social/friends/block"
+
+# Party endpoints (Cloud)
+party_state_path_template = "/social/party/{uuid}"
+party_invites_path_template = "/social/party/invites/{uuid}"
+party_create_path = "/social/party/create"
+party_invite_path = "/social/party/invite"
+party_respond_path = "/social/party/respond"
+party_leave_path = "/social/party/leave"
