@@ -4,6 +4,7 @@ import Script from "next/script";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { SiteConfig } from "@/lib/site-config";
+import { ReceiverBanner } from "@/components/receiver-banner";
 import { DeliveryPanel } from "@/components/delivery-panel";
 
 export default function CheckoutClient() {
@@ -40,6 +41,8 @@ export default function CheckoutClient() {
           Back to cart
         </a>
       </div>
+
+      <ReceiverBanner compact />
 
       <Script src="https://js.tebex.io/v/1.js" strategy="afterInteractive" />
 

@@ -4,16 +4,21 @@ import { ServerBar } from "@/components/server-bar";
 import { ShopGrid } from "@/components/shop-grid";
 import { getSiteConfig } from "@/lib/site-config";
 
-function CategoryLink({ href, title, desc }: { href: string; title: string; desc: string }) {
+function CategoryLink({ href, title, desc, icon }: { href: string; title: string; desc: string; icon: string }) {
   return (
     <RouteLoaderLink
       href={href}
       className="group rounded-3xl border border-white/10 bg-card p-6 transition hover:border-white/15 hover:bg-white/5"
     >
       <div className="flex items-center justify-between gap-4">
-        <div>
-          <div className="text-base font-semibold text-white/90">{title}</div>
-          <div className="mt-1 text-sm text-white/65">{desc}</div>
+        <div className="flex items-start gap-4">
+          <div className="grid h-12 w-12 place-items-center rounded-2xl border border-white/10 bg-black/20 text-lg">
+            {icon}
+          </div>
+          <div>
+            <div className="text-base font-semibold text-white/90">{title}</div>
+            <div className="mt-1 text-sm text-white/65">{desc}</div>
+          </div>
         </div>
         <div className="text-white/45 transition group-hover:text-white/70">→</div>
       </div>
@@ -77,11 +82,11 @@ export default async function HomePage() {
 
       <section className="space-y-3">
         <h2 className="text-lg font-semibold text-white/90">Browse</h2>
-        <div className="space-y-3">
-          <CategoryLink href="/ranks" title="Ranks" desc="Five tiers. Minimal perks. Cosmetics optional." />
-          <CategoryLink href="/crates" title="Crates" desc="Three core crates plus weekly and monthly." />
-          <CategoryLink href="/battle-pass" title="Battle Pass" desc="Season progression with cosmetic rewards." />
-          <CategoryLink href="/orbs" title="Orbs" desc="Network currency top-ups for cosmetics and passes." />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <CategoryLink href="/ranks" icon="☁️" title="Ranks" desc="Five tiers. Minimal perks. Cosmetics optional." />
+          <CategoryLink href="/crates" icon="🎁" title="Crates" desc="Three core crates plus weekly and monthly." />
+          <CategoryLink href="/battle-pass" icon="🗺️" title="Battle Pass" desc="Season progression with cosmetic rewards." />
+          <CategoryLink href="/orbs" icon="✦" title="Orbs" desc="Network currency top-ups for cosmetics and passes." />
         </div>
       </section>
 

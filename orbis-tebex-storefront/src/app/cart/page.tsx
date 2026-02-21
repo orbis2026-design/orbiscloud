@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { ReceiverBanner } from "@/components/receiver-banner";
 import { Input } from "@/components/ui/input";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { CartRecommendations } from "@/components/cart-recommendations";
@@ -142,6 +143,8 @@ export default function CartPage() {
           </button>
         ) : null}
       </div>
+
+      <ReceiverBanner compact />
 
       {!ident ? (
         <div className="rounded-3xl border border-white/10 bg-card p-6">

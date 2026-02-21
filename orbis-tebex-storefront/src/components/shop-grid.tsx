@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { StoreItemCard, type StoreRarity } from "@/components/store-item-card";
+import { AddToCartModal, type AddToCartModalState } from "@/components/add-to-cart-modal";
 import { Input } from "@/components/ui/input";
 import { trackAddToCart } from "@/components/analytics";
 import { ensureBasket, fetchListings, addPackageToBasket } from "@/lib/tebex-client";
@@ -19,6 +21,11 @@ type ShopItem = {
   tag?: { label: string; tone?: "muted" | "good" | "hot" | "value" };
   tebexNamePatterns: string[];
   lore: string[];
+  iconUrl?: string;
+  blurb?: string;
+  maxQty?: number;
+  gradientFrom?: string;
+  gradientTo?: string;
 };
 
 type ShopCategory = {
@@ -36,6 +43,10 @@ type ShopBundle = {
   tag?: { label: string; tone?: "muted" | "good" | "hot" | "value" };
   itemKeys: string[];
   lore: string[];
+  iconUrl?: string;
+  blurb?: string;
+  gradientFrom?: string;
+  gradientTo?: string;
 };
 
 async function api<T>(path: string): Promise<T> {
@@ -45,7 +56,7 @@ async function api<T>(path: string): Promise<T> {
 }
 
 function stripMc(s: string): string {
-  // Remove Minecraft formatting codes (\u00a7x)
+  // Remove Minecraft formatting codes (§x)
   return s.replace(/§./g, "");
 }
 
@@ -72,12 +83,16 @@ export function ShopGrid({
   showBundles?: boolean;
   showCategories?: boolean;
 } = {}) {
+  const router = useRouter();
   const [cfg, setCfg] = useState<SiteConfig | null>(null);
   const [cats, setCats] = useState<TebexCategory[] | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const [active, setActive] = useState<string>(defaultCategoryKey ?? "all");
   const [q, setQ] = useState<string>("");
+
+  const [modal, setModal] = useState<AddToCartModalState>(null);
+  const [modalBusy, setModalBusy] = useState(false);
 
   useEffect(() => {
     api<SiteConfig>("/api/site-config")
@@ -121,6 +136,11 @@ export function ShopGrid({
                 : undefined,
             tebexNamePatterns: Array.isArray(i.tebexNamePatterns) ? i.tebexNamePatterns.map(String) : [],
             lore: Array.isArray(i.lore) ? i.lore.map(String) : [],
+            iconUrl: typeof i.iconUrl === "string" ? i.iconUrl : undefined,
+            blurb: typeof i.blurb === "string" ? i.blurb : undefined,
+            maxQty: typeof i.maxQty === "number" ? Math.max(1, Math.floor(i.maxQty)) : undefined,
+            gradientFrom: typeof i.gradientFrom === "string" ? i.gradientFrom : undefined,
+            gradientTo: typeof i.gradientTo === "string" ? i.gradientTo : undefined,
           })),
       }));
 
@@ -162,6 +182,10 @@ export function ShopGrid({
             : undefined,
         itemKeys: Array.isArray(b.itemKeys) ? b.itemKeys.map(String) : [],
         lore: Array.isArray(b.lore) ? b.lore.map(String) : [],
+        iconUrl: typeof b.iconUrl === "string" ? b.iconUrl : undefined,
+        blurb: typeof b.blurb === "string" ? b.blurb : undefined,
+        gradientFrom: typeof b.gradientFrom === "string" ? b.gradientFrom : undefined,
+        gradientTo: typeof b.gradientTo === "string" ? b.gradientTo : undefined,
       }));
 
     const onlyItems = Array.isArray(onlyItemKeys) && onlyItemKeys.length ? new Set(onlyItemKeys) : null;
@@ -192,13 +216,20 @@ export function ShopGrid({
 
     const matchItem = (i: ShopItem) => {
       if (!query) return true;
-      const hay = `${i.title}\n${i.lore.join("\n")}`;
+      const hay = `${i.title}
+${i.blurb ?? ""}
+${i.lore.join("
+")}`;
       return norm(hay).includes(query);
     };
 
     const matchBundle = (b: ShopBundle) => {
       if (!query) return true;
-      const hay = `${b.title}\n${b.lore.join("\n")}\n${b.itemKeys.join(" ")}`;
+      const hay = `${b.title}
+${b.blurb ?? ""}
+${b.lore.join("
+")}
+${b.itemKeys.join(" ")}`;
       return norm(hay).includes(query);
     };
 
@@ -211,68 +242,6 @@ export function ShopGrid({
 
     return { categories: catsOut, bundles: bundlesOut };
   }, [categoriesVisible, bundles, active, q]);
-
-  async function addItem(item: ShopItem) {
-    if (!cats) {
-      toast.error("Listings not loaded yet.");
-      return;
-    }
-    const p = findPackageByNamePatterns(cats, item.tebexNamePatterns);
-    if (!p) {
-      toast.error("Package not found in Tebex listings.", { description: item.tebexNamePatterns.join(" · ") });
-      return;
-    }
-
-    try {
-      setBusyKey(item.key);
-      const basket = await ensureBasket();
-      const id = (p.package_id ?? (p as any).id) as any;
-      await addPackageToBasket(basket.ident, id, 1);
-      trackAddToCart(item.key);
-      toast.success("Added to cart", { description: item.title });
-    } catch (e: any) {
-      console.error(e);
-      toast.error("Add to cart failed", { description: e?.message ?? "Unknown error" });
-    } finally {
-      setBusyKey(null);
-    }
-  }
-
-  async function addBundle(b: ShopBundle) {
-    if (!cats) {
-      toast.error("Listings not loaded yet.");
-      return;
-    }
-
-    const items = b.itemKeys.map((k) => itemMap.get(k)).filter(Boolean) as ShopItem[];
-    if (!items.length) {
-      toast.error("Bundle has no valid items.");
-      return;
-    }
-
-    const resolved = items.map((i) => ({ item: i, pkg: findPackageByNamePatterns(cats, i.tebexNamePatterns) }));
-    const missing = resolved.filter((r) => !r.pkg);
-    if (missing.length) {
-      toast.error("Bundle is missing Tebex packages.", { description: missing.map((m) => m.item.title).join(", ") });
-      return;
-    }
-
-    try {
-      setBusyKey(`bundle:${b.key}`);
-      const basket = await ensureBasket();
-      for (const r of resolved) {
-        const id = ((r.pkg as any).package_id ?? (r.pkg as any).id) as any;
-        await addPackageToBasket(basket.ident, id, 1);
-      }
-      trackAddToCart(`bundle:${b.key}`);
-      toast.success("Bundle added", { description: b.title });
-    } catch (e: any) {
-      console.error(e);
-      toast.error("Add bundle failed", { description: e?.message ?? "Unknown error" });
-    } finally {
-      setBusyKey(null);
-    }
-  }
 
   function itemPriceLabel(item: ShopItem): string | null {
     if (!cfg) return null;
@@ -319,8 +288,108 @@ export function ShopGrid({
 
   const nothing = filtered.categories.length === 0 && filtered.bundles.length === 0;
 
+  function openItemModal(item: ShopItem) {
+    setModal({
+      kind: "item",
+      key: item.key,
+      title: item.title,
+      rarity: item.rarity,
+      priceLabel: itemPriceLabel(item),
+      lore: item.lore,
+      iconUrl: item.iconUrl,
+      blurb: item.blurb,
+      maxQty: item.maxQty,
+      tag: item.tag,
+    });
+  }
+
+  function openBundleModal(b: ShopBundle) {
+    const { label, missing } = bundlePriceLabel(b);
+    const items = b.itemKeys.map((k) => itemMap.get(k)).filter(Boolean) as ShopItem[];
+    const lines = items.map((i) => ({ title: i.title, subtitle: itemPriceLabel(i) ?? undefined }));
+    setModal({
+      kind: "bundle",
+      key: b.key,
+      title: b.title,
+      rarity: b.rarity,
+      priceLabel: label,
+      lore: b.lore,
+      iconUrl: b.iconUrl,
+      blurb: b.blurb,
+      tag: b.tag,
+      lines: missing ? [{ title: "Missing Tebex packages in bundle", subtitle: "Fix name patterns in config" }] : lines,
+    });
+  }
+
+  async function confirmModal(opts: { qty: number; goToCart: boolean }) {
+    if (!modal) return;
+    if (!cats) {
+      toast.error("Listings not loaded yet.");
+      return;
+    }
+
+    try {
+      setModalBusy(true);
+
+      if (modal.kind === "item") {
+        const item = itemMap.get(modal.key);
+        if (!item) throw new Error("Item not found.");
+        const p = findPackageByNamePatterns(cats, item.tebexNamePatterns);
+        if (!p) {
+          toast.error("Package not found in Tebex listings.", { description: item.tebexNamePatterns.join(" · ") });
+          return;
+        }
+        const basket = await ensureBasket();
+        const id = (p.package_id ?? (p as any).id) as any;
+        await addPackageToBasket(basket.ident, id, Math.max(1, opts.qty));
+        trackAddToCart(item.key);
+        toast.success("Added to cart", { description: item.title });
+      } else {
+        const bundle = bundles.find((x) => x.key === modal.key);
+        if (!bundle) throw new Error("Bundle not found.");
+        const items = bundle.itemKeys.map((k) => itemMap.get(k)).filter(Boolean) as ShopItem[];
+        if (!items.length) {
+          toast.error("Bundle has no valid items.");
+          return;
+        }
+
+        const resolved = items.map((i) => ({ item: i, pkg: findPackageByNamePatterns(cats, i.tebexNamePatterns) }));
+        const missing = resolved.filter((r) => !r.pkg);
+        if (missing.length) {
+          toast.error("Bundle is missing Tebex packages.", { description: missing.map((m) => m.item.title).join(", ") });
+          return;
+        }
+
+        const basket = await ensureBasket();
+        for (const r of resolved) {
+          const id = ((r.pkg as any).package_id ?? (r.pkg as any).id) as any;
+          await addPackageToBasket(basket.ident, id, 1);
+        }
+        trackAddToCart(`bundle:${bundle.key}`);
+        toast.success("Bundle added", { description: bundle.title });
+      }
+
+      setModal(null);
+      if (opts.goToCart) router.push("/cart");
+    } catch (e: any) {
+      console.error(e);
+      toast.error("Add to cart failed", { description: e?.message ?? "Unknown error" });
+    } finally {
+      setModalBusy(false);
+    }
+  }
+
   return (
     <div className="space-y-8 mx-auto max-w-6xl">
+      {modal ? (
+        <AddToCartModal
+          state={modal}
+          busy={modalBusy}
+          onClose={() => setModal(null)}
+          onConfirm={confirmModal}
+        />
+      ) : null}
+
       {note ? (
         <div className="rounded-3xl border border-white/10 bg-card p-6 text-sm text-white/70">{note}</div>
       ) : null}
@@ -378,9 +447,13 @@ export function ShopGrid({
                   missing={missing}
                   disabled={busyKey === `bundle:${b.key}`}
                   loading={!cats}
-                  ctaLabel="Add bundle"
-                  onAdd={() => addBundle(b)}
+                  ctaLabel="Buy"
+                  onAdd={() => openBundleModal(b)}
                   compact={true}
+                  iconUrl={b.iconUrl}
+                  blurb={b.blurb}
+                  gradientFrom={b.gradientFrom}
+                  gradientTo={b.gradientTo}
                 />
               );
             })}
@@ -409,8 +482,12 @@ export function ShopGrid({
                   missing={missing}
                   disabled={busyKey === item.key}
                   loading={!cats}
-                  onAdd={() => addItem(item)}
+                  onAdd={() => openItemModal(item)}
                   compact={true}
+                  iconUrl={item.iconUrl}
+                  blurb={item.blurb}
+                  gradientFrom={item.gradientFrom}
+                  gradientTo={item.gradientTo}
                 />
               );
             })}

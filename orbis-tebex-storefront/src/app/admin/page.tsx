@@ -38,6 +38,12 @@ export default async function AdminHomePage() {
           <div className="text-sm text-white/60">Edit site-config.json, upload assets, validate schema.</div>
         </Link>
 
+
+        <Link className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 hover:bg-white/10" href="/admin/catalog">
+          <div className="font-medium">Catalog</div>
+          <div className="text-sm text-white/60">Validate config→Tebex mappings, detect missing/duplicate packages.</div>
+        </Link>
+
         <Link className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 hover:bg-white/10" href="/admin/stats">
           <div className="font-medium">Stats</div>
           <div className="text-sm text-white/60">Page views, add-to-cart, begin-checkout signals.</div>

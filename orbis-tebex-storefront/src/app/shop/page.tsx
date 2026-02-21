@@ -1,4 +1,5 @@
 import { ShopGrid } from "@/components/shop-grid";
+import { ReceiverBanner } from "@/components/receiver-banner";
 import { ShopSectionTabs, type ShopTab } from "@/components/shop-section-tabs";
 import { TrustStrip } from "@/components/trust-strip";
 import { DeliveryPanel } from "@/components/delivery-panel";
@@ -27,7 +28,7 @@ export default async function ShopPage() {
     .map((k: string) => ({ id: `sec-${k}`, label: labels[k] }));
 
   return (
-    <div className="space-y-8 max-w-4xl mx-auto">
+    <div className="space-y-8 max-w-6xl mx-auto">
       <section className="rounded-3xl border border-white/10 bg-card p-6 shadow-soft">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
@@ -63,6 +64,8 @@ export default async function ShopPage() {
           </div>
         </div>
       </section>
+
+      <ReceiverBanner />
 
       <ShopSectionTabs tabs={tabs} />
 

@@ -323,6 +323,15 @@ export default function AdminEditorPage() {
             >
               Insert iconUrl
             </Button>
+            <Button size="sm" variant="secondary" onClick={() => insertAtCursor('\n"blurb": "Short value statement.",\n')}>
+              Insert blurb
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => insertAtCursor('\n"maxQty": 1,\n')}>
+              Insert maxQty
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => insertAtCursor('\n"gradientFrom": "#38bdf8",\n"gradientTo": "#60a5fa",\n')}>
+              Insert gradientFrom/To
+            </Button>
           </div>
         </div>
       ) : (
