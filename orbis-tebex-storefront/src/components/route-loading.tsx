@@ -1,7 +1,7 @@
 "use client";
 
 import Link, { type LinkProps } from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname } from "next/navigation";
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 
 type RouteLoaderCtx = {
@@ -14,7 +14,6 @@ const Ctx = createContext<RouteLoaderCtx | null>(null);
 
 export function RouteLoadingProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const searchParams = useSearchParams();
 
   const [isLoading, setIsLoading] = useState(false);
   const [armedAt, setArmedAt] = useState<number | null>(null);
@@ -48,7 +47,7 @@ export function RouteLoadingProvider({ children }: { children: React.ReactNode }
 
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathname, searchParams]);
+  }, [pathname]);
 
   return (
     <Ctx.Provider value={value}>
