@@ -222,11 +222,7 @@ export function ShopGrid({
 
     const matchBundle = (b: ShopBundle) => {
       if (!query) return true;
-      const hay = `${b.title}
-${b.blurb ?? ""}
-${b.lore.join("
-")}
-${b.itemKeys.join(" ")}`;
+      const hay = `${b.title}\n${b.blurb ?? ""}\n${b.lore.join("\n")}\n${b.itemKeys.join(" ")}`;
       return norm(hay).includes(query);
     };
 
