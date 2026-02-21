@@ -1,0 +1,31 @@
+{
+  "brand": {
+    "name": "Orbis",
+    "storeSuffix": "Store"
+  },
+  "home": {
+    "kicker": "Premium. Minimal. Fast checkout.",
+    "title": "Orbis Store",
+    "subtitle": "Tebex handles payments. Orbis handles identity and delivery. You get a clean, seamless storefront.",
+    "badges": [
+      "Ranks first",
+      "Discord-linked delivery",
+      "Embedded checkout"
+    ]
+  },
+  "ranks": {
+    "sectionTitle": "Ranks",
+    "cardSubtitleFallback": "Minimal perks. Cosmetics stay optional.",
+    "bullets": [
+      "Rank badge + role sync",
+      "Network-wide entitlement delivery",
+      "Fast checkout flow"
+    ],
+    "detailsToastTitle": "Tip",
+    "detailsToastBody": "Keep descriptions short. Let the rank card and delivery promise do the selling."
+  },
+  "nextUp": {
+    "title": "Next up",
+    "body": "Ranks now auto-map to Tebex packages by name. Next: identity gating via Orbis Cloud and webhook-driven delivery status."
+  }
+}

@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { tebexPost } from "@/lib/tebex";
 
-export async function POST(req: Request, ctx: { params: { ident: string } }) {
+// Next.js 15+: dynamic route params are provided as a Promise and must be awaited.
+export async function POST(req: Request, { params }: { params: Promise<{ ident: string }> }) {
   const token = process.env.TEBEX_WEBSTORE_TOKEN!;
-  const ident = ctx.params.ident;
+  const { ident } = await params;
 
   const { packageId, quantity, serverId } = await req.json();
 

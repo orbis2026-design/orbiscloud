@@ -1,8 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
 import { getBasketIdent } from "@/lib/cart";
+import { RouteLoaderLink } from "@/components/route-loading";
 
 export function CartLink() {
   const [hasBasket, setHasBasket] = useState(false);
@@ -13,7 +13,7 @@ export function CartLink() {
   }, []);
 
   return (
-    <Link className="relative hover:text-white" href="/cart">
+    <RouteLoaderLink className="relative hover:text-white" href="/cart">
       Cart
       {hasBasket ? (
         <span
@@ -21,6 +21,6 @@ export function CartLink() {
           className="absolute -right-2 -top-1 inline-flex h-2 w-2 rounded-full bg-white/70"
         />
       ) : null}
-    </Link>
+    </RouteLoaderLink>
   );
 }

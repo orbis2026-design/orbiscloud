@@ -1,8 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { signIn, signOut, useSession } from "next-auth/react";
 import { Button } from "@/components/ui/button";
+import { RouteLoaderLink } from "@/components/route-loading";
 
 export function AccountBadge() {
   const { data, status } = useSession();
@@ -23,9 +23,9 @@ export function AccountBadge() {
 
   return (
     <div className="flex items-center gap-2">
-      <Link className="text-sm text-white/70 hover:text-white" href="/link">
+      <RouteLoaderLink className="text-sm text-white/70 hover:text-white" href="/link">
         {discordName ? `@${discordName}` : "Linked"}
-      </Link>
+      </RouteLoaderLink>
       <Button variant="ghost" onClick={() => signOut()}>
         Sign out
       </Button>
