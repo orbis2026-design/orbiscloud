@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { StoreItemCard, type StoreRarity } from "@/components/store-item-card";
 import { Input } from "@/components/ui/input";
+import { trackAddToCart } from "@/components/analytics";
 import { ensureBasket, fetchListings, addPackageToBasket } from "@/lib/tebex-client";
 import type { TebexCategory } from "@/lib/tebex-types";
 import { findPackageByNamePatterns, pickPackagePrice } from "@/lib/tebex-mapping";
@@ -227,6 +228,7 @@ export function ShopGrid({
       const basket = await ensureBasket();
       const id = (p.package_id ?? (p as any).id) as any;
       await addPackageToBasket(basket.ident, id, 1);
+      trackAddToCart(item.key);
       toast.success("Added to cart", { description: item.title });
     } catch (e: any) {
       console.error(e);
@@ -262,6 +264,7 @@ export function ShopGrid({
         const id = ((r.pkg as any).package_id ?? (r.pkg as any).id) as any;
         await addPackageToBasket(basket.ident, id, 1);
       }
+      trackAddToCart(`bundle:${b.key}`);
       toast.success("Bundle added", { description: b.title });
     } catch (e: any) {
       console.error(e);
@@ -317,7 +320,7 @@ export function ShopGrid({
   const nothing = filtered.categories.length === 0 && filtered.bundles.length === 0;
 
   return (
-    <div className="space-y-8 mx-auto max-w-4xl">
+    <div className="space-y-8 mx-auto max-w-6xl">
       {note ? (
         <div className="rounded-3xl border border-white/10 bg-card p-6 text-sm text-white/70">{note}</div>
       ) : null}
@@ -361,7 +364,7 @@ export function ShopGrid({
             <p className="mt-1 text-sm text-white/70">One click, multiple items. Good for starter kits and seasonal pushes.</p>
           </div>
 
-          <div className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {filtered.bundles.map((b) => {
               const { label, missing } = bundlePriceLabel(b);
               return (
@@ -377,7 +380,7 @@ export function ShopGrid({
                   loading={!cats}
                   ctaLabel="Add bundle"
                   onAdd={() => addBundle(b)}
-                  compact={compactCards}
+                  compact={true}
                 />
               );
             })}
@@ -392,7 +395,7 @@ export function ShopGrid({
             {c.description ? <p className="mt-1 text-sm text-white/70">{c.description}</p> : null}
           </div>
 
-          <div className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {c.items.map((item) => {
               const missing = cats ? !findPackageByNamePatterns(cats, item.tebexNamePatterns) : false;
               return (
@@ -407,7 +410,7 @@ export function ShopGrid({
                   disabled={busyKey === item.key}
                   loading={!cats}
                   onAdd={() => addItem(item)}
-                  compact={compactCards}
+                  compact={true}
                 />
               );
             })}

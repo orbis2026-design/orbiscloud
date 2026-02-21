@@ -13,6 +13,7 @@ import type { TebexBasket, TebexCategory } from "@/lib/tebex-types";
 import { formatMoney } from "@/lib/money";
 import type { SiteConfig } from "@/lib/site-config";
 import { formatOrbsFromMoney } from "@/lib/orbs";
+import { trackBeginCheckout } from "@/components/analytics";
 
 export default function CartPage() {
   const [ident, setIdent] = useState<string | null>(null);
@@ -226,7 +227,10 @@ export default function CartPage() {
 
                 <div className="mt-5 flex flex-wrap gap-3">
                   <Button
-                    onClick={() => (window.location.href = `/checkout?ident=${encodeURIComponent(ident)}`)}
+                    onClick={() => {
+                      trackBeginCheckout();
+                      window.location.href = `/checkout?ident=${encodeURIComponent(ident)}`;
+                    }}
                     disabled={!basket?.packages?.length}
                   >
                     Continue to checkout

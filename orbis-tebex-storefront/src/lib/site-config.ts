@@ -8,8 +8,23 @@ const SiteConfigSchema = z
       .object({
         name: z.string().min(1).default("Orbis"),
         storeSuffix: z.string().min(1).default("Store"),
+        // Optional logo image for header.
+        logoUrl: z.string().default(""),
       })
-      .default({ name: "Orbis", storeSuffix: "Store" }),
+      .default({ name: "Orbis", storeSuffix: "Store", logoUrl: "" }),
+
+    theme: z
+      .object({
+        backgroundImageUrl: z.string().default(""),
+        backgroundPosition: z.string().default("center"),
+        // e.g. "rgba(0,0,0,0.55)" or "linear-gradient(...)"
+        backgroundOverlay: z.string().default("rgba(0,0,0,0.55)"),
+      })
+      .default({
+        backgroundImageUrl: "",
+        backgroundPosition: "center",
+        backgroundOverlay: "rgba(0,0,0,0.55)",
+      }),
 
     home: z
       .object({
@@ -63,27 +78,48 @@ const SiteConfigSchema = z
         body: "Ranks now auto-map to Tebex packages by name. Next: identity gating via Orbis Cloud and webhook-driven delivery status.",
       }),
 
-header: z
-  .object({
-    enabled: z.boolean().default(true),
-    serverLabel: z.string().default("Server Address"),
-    serverIp: z.string().default("play.orbis.net"),
-    copyLabel: z.string().default("Copy to clipboard"),
-    discordUrl: z.string().default(""),
-    discordLabel: z.string().default("Join the Discord"),
-    howToJoinUrl: z.string().default(""),
-    howToJoinLabel: z.string().default("How to Join"),
-  })
-  .default({
-    enabled: true,
-    serverLabel: "Server Address",
-    serverIp: "play.orbis.net",
-    copyLabel: "Copy to clipboard",
-    discordUrl: "",
-    discordLabel: "Join the Discord",
-    howToJoinUrl: "",
-    howToJoinLabel: "How to Join",
-  }),
+    header: z
+      .object({
+        enabled: z.boolean().default(true),
+        serverLabel: z.string().default("Server Address"),
+        serverIp: z.string().default("play.orbis.net"),
+        copyLabel: z.string().default("Copy to clipboard"),
+        discordUrl: z.string().default(""),
+        discordLabel: z.string().default("Join the Discord"),
+        howToJoinUrl: z.string().default(""),
+        howToJoinLabel: z.string().default("How to Join"),
+        tabs: z
+          .array(
+            z.object({
+              label: z.string().min(1),
+              href: z.string().min(1),
+            })
+          )
+          .default([
+            { label: "Store", href: "/shop" },
+            { label: "Ranks", href: "/ranks" },
+            { label: "Crates", href: "/crates" },
+            { label: "Battle Pass", href: "/battle-pass" },
+            { label: "Orbs", href: "/orbs" },
+          ]),
+      })
+      .default({
+        enabled: true,
+        serverLabel: "Server Address",
+        serverIp: "play.orbis.net",
+        copyLabel: "Copy to clipboard",
+        discordUrl: "",
+        discordLabel: "Join the Discord",
+        howToJoinUrl: "",
+        howToJoinLabel: "How to Join",
+        tabs: [
+          { label: "Store", href: "/shop" },
+          { label: "Ranks", href: "/ranks" },
+          { label: "Crates", href: "/crates" },
+          { label: "Battle Pass", href: "/battle-pass" },
+          { label: "Orbs", href: "/orbs" },
+        ],
+      }),
 
 footer: z
   .object({
@@ -180,7 +216,7 @@ footer: z
               key: z.string().min(1),
               title: z.string().min(1),
               description: z.string().optional(),
-              rarity: z.enum(["common", "rare", "epic", "legend"]).default("common"),
+              rarity: z.enum(["common", "uncommon", "rare", "epic", "mythic", "legend"]).default("common"),
               // Optional callout chip, e.g. "Most Popular", "Best Value".
               tag: z.string().optional(),
               tagTone: z.enum(["muted", "good", "hot", "value"]).optional(),
@@ -203,7 +239,7 @@ footer: z
                     key: z.string().min(1),
                     title: z.string().min(1),
                     // common | rare | epic | legend
-                    rarity: z.enum(["common", "rare", "epic", "legend"]).default("common"),
+                    rarity: z.enum(["common", "uncommon", "rare", "epic", "mythic", "legend"]).default("common"),
                     // If set, overrides the computed Orbs price.
                     orbCost: z.number().int().positive().optional(),
                     // Optional callout chip, e.g. "Most Popular", "Best Value".
@@ -565,8 +601,13 @@ export async function getSiteConfig(): Promise<SiteConfig> {
   }
 }
 
-export async function setSiteConfig(next: unknown): Promise<SiteConfig> {
+export async function setSiteConfig(next: unknown, opts?: { dryRun?: boolean }): Promise<SiteConfig> {
   const parsed = SiteConfigSchema.parse(next);
+
+  if (opts?.dryRun) {
+    return parsed;
+  }
+
   await fs.mkdir(path.dirname(CONFIG_PATH), { recursive: true });
   await fs.writeFile(CONFIG_PATH, JSON.stringify(parsed, null, 2) + "\n", "utf8");
   return parsed;

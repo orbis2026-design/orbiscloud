@@ -33,7 +33,23 @@ export async function PUT(req: Request) {
   const gate = await requireAdmin();
   if (!gate.ok) return gate.res;
 
+  const url = new URL(req.url);
+  const dryRun = url.searchParams.get("dryRun") === "1";
+
   const body = await req.json();
+
+  if (dryRun) {
+    // Validate only (no write)
+    // setSiteConfig performs schema validation internally; emulate it by calling getSiteConfig merge.
+    // We expose only a simple ok/error response.
+    try {
+      await setSiteConfig(body, { dryRun: true });
+      return NextResponse.json({ ok: true, dryRun: true });
+    } catch (e: any) {
+      return NextResponse.json({ ok: false, error: e?.message ?? "invalid" }, { status: 400 });
+    }
+  }
+
   const saved = await setSiteConfig(body);
   return NextResponse.json({ ok: true, saved });
 }

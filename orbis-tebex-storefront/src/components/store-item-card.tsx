@@ -4,18 +4,22 @@ import { Button } from "@/components/ui/button";
 import { McLore } from "@/components/mc-lore";
 import { cn } from "@/lib/cn";
 
-export type StoreRarity = "common" | "rare" | "epic" | "legend";
+export type StoreRarity = "common" | "uncommon" | "rare" | "epic" | "mythic" | "legend";
 export type TagTone = "muted" | "good" | "hot" | "value";
 
 const rarityBadge: Record<StoreRarity, string> = {
   common: "border-white/10 bg-white/5 text-white/70",
+  uncommon: "border-emerald-400/20 bg-emerald-400/10 text-emerald-100",
   rare: "border-sky-400/20 bg-sky-400/10 text-sky-100",
   epic: "border-violet-400/20 bg-violet-400/10 text-violet-100",
+  mythic: "border-fuchsia-400/20 bg-fuchsia-400/10 text-fuchsia-100",
   legend: "border-amber-400/20 bg-amber-400/10 text-amber-100",
 };
 
 function rarityLabel(r: StoreRarity) {
   if (r === "legend") return "LEGEND";
+  if (r === "uncommon") return "UNCOMMON";
+  if (r === "mythic") return "MYTHIC";
   return r.toUpperCase();
 }
 
