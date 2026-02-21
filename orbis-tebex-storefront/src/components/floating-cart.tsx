@@ -29,12 +29,19 @@ export function FloatingCart() {
   }, []);
 
   useEffect(() => {
-    if (!ident) return;
+    if (!ident) {
+      // When the ident is cleared (new session / storage wipe), hide the pill.
+      setBasket(null);
+      return;
+    }
+    // Narrow stateful ident to a stable string for this effect run.
+    // (Prevents TS from treating it as string | null inside async closures.)
+    const currentIdent = ident;
     let alive = true;
 
     async function refresh() {
       try {
-        const b = await fetchBasket(ident);
+        const b = await fetchBasket(currentIdent);
         alive && setBasket(b);
       } catch {
         alive && setBasket(null);
