@@ -63,6 +63,10 @@ export default async function AdminCatalogPage() {
       const status: Row["status"] = pkg ? "ok" : "missing";
 
       const priceInfo = pkg ? pickPackagePrice(pkg as any) : null;
+      const price =
+        priceInfo && typeof priceInfo.amount === "number" && typeof priceInfo.currency === "string"
+          ? money(priceInfo.amount, priceInfo.currency)
+          : undefined;
       rows.push({
         category: String(c?.key ?? ""),
         key: String(i?.key ?? ""),
@@ -70,7 +74,7 @@ export default async function AdminCatalogPage() {
         patterns,
         matchedName: pkg ? String((pkg as any).name ?? "") : undefined,
         matchedId: pkg ? ((pkg as any).package_id ?? (pkg as any).id) : undefined,
-        price: priceInfo ? money(priceInfo.amount, priceInfo.currency) : undefined,
+        price,
         status,
       });
     }

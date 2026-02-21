@@ -106,3 +106,24 @@ export function RouteLoaderLink({
     </Link>
   );
 }
+
+/**
+ * App-level provider that mounts the loading overlay once.
+ * This keeps all route-loading behavior encapsulated in one place.
+ */
+export function RouteLoadingProvider({
+  children,
+  logoUrl,
+  label,
+}: {
+  children: React.ReactNode;
+  logoUrl?: string;
+  label?: string;
+}) {
+  return (
+    <>
+      {children}
+      <RouteLoadingOverlay logoUrl={logoUrl} label={label} />
+    </>
+  );
+}
