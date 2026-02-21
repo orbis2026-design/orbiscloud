@@ -5,6 +5,7 @@ import { McLore } from "@/components/mc-lore";
 import { cn } from "@/lib/cn";
 
 export type StoreRarity = "common" | "rare" | "epic" | "legend";
+export type TagTone = "muted" | "good" | "hot" | "value";
 
 const rarityBadge: Record<StoreRarity, string> = {
   common: "border-white/10 bg-white/5 text-white/70",
@@ -35,7 +36,7 @@ export function StoreItemCard({
   rarity: StoreRarity;
   priceLabel: string | null;
   lore: string[];
-  tag?: { label: string; tone?: "muted" | "good" | "hot" | "value" };
+  tag?: { label: string; tone?: TagTone };
   missing?: boolean;
   disabled?: boolean;
   loading?: boolean;
@@ -43,7 +44,7 @@ export function StoreItemCard({
   ctaLabel?: string;
   compact?: boolean;
 }) {
-  const tagClasses: Record<NonNullable<typeof tag>["tone"], string> = {
+  const tagClasses: Record<TagTone, string> = {
     muted: "border-white/10 bg-white/5 text-white/70",
     good: "border-emerald-400/20 bg-emerald-400/10 text-emerald-100",
     hot: "border-rose-400/20 bg-rose-400/10 text-rose-100",
