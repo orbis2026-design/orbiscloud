@@ -248,10 +248,10 @@ export default function AdminEditorPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button onClick={() => setTab("editor")} variant={tab === "editor" ? "default" : "secondary"}>
+            <Button onClick={() => setTab("editor")} variant={tab === "editor" ? "default" : "subtle"}>
               Editor
             </Button>
-            <Button onClick={() => setTab("assets")} variant={tab === "assets" ? "default" : "secondary"}>
+            <Button onClick={() => setTab("assets")} variant={tab === "assets" ? "default" : "subtle"}>
               Assets
             </Button>
           </div>
@@ -264,7 +264,7 @@ export default function AdminEditorPage() {
             <Button onClick={save} disabled={busy}>
               {busy ? "Saving…" : "Save"}
             </Button>
-            <Button variant="secondary" onClick={validateOnly} disabled={busy}>
+            <Button variant="subtle" onClick={validateOnly} disabled={busy}>
               Validate
             </Button>
             <Button variant="ghost" onClick={format} disabled={busy}>
@@ -311,25 +311,25 @@ export default function AdminEditorPage() {
           </div>
 
           <div className="mt-3 flex flex-wrap gap-2 text-xs text-white/60">
-            <Button size="sm" variant="secondary" onClick={() => insertAtCursor("\n\"logoUrl\": \"/uploads/logo.png\",\n")}
+            <Button size="sm" variant="subtle" onClick={() => insertAtCursor("\n\"logoUrl\": \"/uploads/logo.png\",\n")}
             >
               Insert logoUrl
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => insertAtCursor("\n\"backgroundImageUrl\": \"/uploads/bg.jpg\",\n")}
+            <Button size="sm" variant="subtle" onClick={() => insertAtCursor("\n\"backgroundImageUrl\": \"/uploads/bg.jpg\",\n")}
             >
               Insert backgroundImageUrl
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => insertAtCursor("\n\"iconUrl\": \"/uploads/icon.png\",\n")}
+            <Button size="sm" variant="subtle" onClick={() => insertAtCursor("\n\"iconUrl\": \"/uploads/icon.png\",\n")}
             >
               Insert iconUrl
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => insertAtCursor('\n"blurb": "Short value statement.",\n')}>
+            <Button size="sm" variant="subtle" onClick={() => insertAtCursor('\n"blurb": "Short value statement.",\n')}>
               Insert blurb
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => insertAtCursor('\n"maxQty": 1,\n')}>
+            <Button size="sm" variant="subtle" onClick={() => insertAtCursor('\n"maxQty": 1,\n')}>
               Insert maxQty
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => insertAtCursor('\n"gradientFrom": "#38bdf8",\n"gradientTo": "#60a5fa",\n')}>
+            <Button size="sm" variant="subtle" onClick={() => insertAtCursor('\n"gradientFrom": "#38bdf8",\n"gradientTo": "#60a5fa",\n')}>
               Insert gradientFrom/To
             </Button>
           </div>
@@ -370,16 +370,16 @@ export default function AdminEditorPage() {
                 </div>
 
                 <div className="mt-2 flex flex-wrap gap-2">
-                  <Button size="sm" variant="secondary" onClick={() => navigator.clipboard.writeText(a.url)}>
+                  <Button size="sm" variant="subtle" onClick={() => navigator.clipboard.writeText(a.url)}>
                     Copy URL
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => insertAtCursor(`\n\"iconUrl\": \"${a.url}\",\n`)}>
+                  <Button size="sm" variant="subtle" onClick={() => insertAtCursor(`\n\"iconUrl\": \"${a.url}\",\n`)}>
                     Insert iconUrl
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => insertAtCursor(`\n\"backgroundImageUrl\": \"${a.url}\",\n`)}>
+                  <Button size="sm" variant="subtle" onClick={() => insertAtCursor(`\n\"backgroundImageUrl\": \"${a.url}\",\n`)}>
                     Insert BG
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => deleteAsset(a.name)}>
+                  <Button size="sm" variant="subtle" onClick={() => deleteAsset(a.name)}>
                     Delete
                   </Button>
                 </div>
