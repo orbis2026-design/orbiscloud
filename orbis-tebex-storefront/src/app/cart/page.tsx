@@ -5,15 +5,21 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { CartRecommendations } from "@/components/cart-recommendations";
+import { DeliveryPanel } from "@/components/delivery-panel";
 import { getBasketIdent, clearBasketIdent } from "@/lib/cart";
-import { fetchBasket, removePackageFromBasket, applyCoupon, removeCoupon, applyGiftCard, removeGiftCard, applyCreatorCode, removeCreatorCode } from "@/lib/tebex-client";
-import type { TebexBasket } from "@/lib/tebex-types";
+import { fetchBasket, fetchListings, removePackageFromBasket, applyCoupon, removeCoupon, applyGiftCard, removeGiftCard, applyCreatorCode, removeCreatorCode } from "@/lib/tebex-client";
+import type { TebexBasket, TebexCategory } from "@/lib/tebex-types";
 import { formatMoney } from "@/lib/money";
+import type { SiteConfig } from "@/lib/site-config";
+import { formatOrbsFromMoney } from "@/lib/orbs";
 
 export default function CartPage() {
   const [ident, setIdent] = useState<string | null>(null);
   const [basket, setBasket] = useState<TebexBasket | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [cfg, setCfg] = useState<SiteConfig | null>(null);
+  const [listings, setListings] = useState<TebexCategory[] | null>(null);
 
   const [coupon, setCoupon] = useState("");
   const [gift, setGift] = useState("");
@@ -21,12 +27,13 @@ export default function CartPage() {
 
   const totals = useMemo(() => {
     if (!basket) return null;
+    const showOrbs = (cfg as any)?.orbs?.enabled !== false;
     return {
-      base: formatMoney(basket.base_price, basket.currency),
-      tax: formatMoney(basket.sales_tax, basket.currency),
-      total: formatMoney(basket.total_price, basket.currency),
+      base: showOrbs ? formatOrbsFromMoney(basket.base_price, basket.currency, cfg) : formatMoney(basket.base_price, basket.currency),
+      tax: showOrbs ? formatOrbsFromMoney(basket.sales_tax, basket.currency, cfg) : formatMoney(basket.sales_tax, basket.currency),
+      total: showOrbs ? formatOrbsFromMoney(basket.total_price, basket.currency, cfg) : formatMoney(basket.total_price, basket.currency),
     };
-  }, [basket]);
+  }, [basket, cfg]);
 
   async function refresh(currentIdent: string) {
     const b = await fetchBasket(currentIdent);
@@ -36,6 +43,15 @@ export default function CartPage() {
   useEffect(() => {
     const i = getBasketIdent();
     setIdent(i);
+
+    fetch("/api/site-config", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => j && setCfg(j))
+      .catch(() => {});
+
+    fetchListings()
+      .then((d) => setListings(d))
+      .catch(() => setListings([]));
 
     if (!i) return;
 
@@ -150,12 +166,12 @@ export default function CartPage() {
                     const id = (p.package_id ?? p.id ?? idx) as any;
                     const name = (p.name ?? `Package ${id}`).toString();
                     const qty = p.quantity ?? 1;
-                    const price = formatMoney(
+                    const showOrbs = (cfg as any)?.orbs?.enabled !== false;
+                    const amt =
                       (typeof p.total_price === "number" ? p.total_price : undefined) ??
-                        (typeof p.base_price === "number" ? p.base_price : undefined) ??
-                        (typeof p.price === "number" ? p.price : undefined),
-                      basket.currency
-                    );
+                      (typeof p.base_price === "number" ? p.base_price : undefined) ??
+                      (typeof p.price === "number" ? p.price : undefined);
+                    const price = showOrbs ? formatOrbsFromMoney(amt, basket.currency, cfg) : formatMoney(amt, basket.currency);
 
                     return (
                       <div
@@ -204,6 +220,10 @@ export default function CartPage() {
                   </div>
                 </div>
 
+                {(cfg as any)?.orbs?.enabled !== false && (cfg as any)?.orbs?.note ? (
+                  <div className="mt-4 text-xs text-white/55">{(cfg as any).orbs.note}</div>
+                ) : null}
+
                 <div className="mt-5 flex flex-wrap gap-3">
                   <Button
                     onClick={() => (window.location.href = `/checkout?ident=${encodeURIComponent(ident)}`)}
@@ -220,8 +240,21 @@ export default function CartPage() {
                     </Button>
                   ) : null}
                 </div>
+
+                <div className="mt-4">
+                  <DeliveryPanel cfg={cfg} compact />
+                </div>
               </div>
 
+
+
+              <CartRecommendations
+                ident={ident}
+                cfg={cfg}
+                cats={listings}
+                basket={basket}
+                onAdded={() => refresh(ident).catch(() => {})}
+              />
               <div className="rounded-3xl border border-white/10 bg-card p-2">
                 <Accordion type="single" collapsible defaultValue={undefined}>
                   <AccordionItem value="discounts">

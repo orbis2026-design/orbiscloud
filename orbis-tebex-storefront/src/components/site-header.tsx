@@ -2,19 +2,54 @@ import { CartLink } from "@/components/cart-link";
 import { AccountBadge } from "@/components/account-badge";
 import { GradientText } from "@/components/gradient-text";
 import { RouteLoaderLink } from "@/components/route-loading";
+import { ServerBar } from "@/components/server-bar";
+import { getSiteConfig } from "@/lib/site-config";
 
-export function SiteHeader() {
+export async function SiteHeader() {
+  const cfg = await getSiteConfig();
+  const header = (cfg as any)?.header ?? {};
+
+  const showTopbar = header?.enabled !== false && typeof header?.serverIp === "string" && header.serverIp.length > 0;
+
   return (
-    <header className="sticky top-0 z-20 border-b border-white/10 bg-bg/80 backdrop-blur">
-      <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
+    <header className="sticky top-0 z-20 border-b border-white/10 bg-bg/85 backdrop-blur">
+      {showTopbar ? (
+        <div className="border-b border-white/10 bg-black/15">
+          <div className="mx-auto max-w-6xl px-4 py-2">
+            <ServerBar
+              label={String(header.serverLabel ?? "Server Address")}
+              ip={String(header.serverIp ?? "play.orbis.net")}
+              copyLabel={String(header.copyLabel ?? "Copy")}
+              discordUrl={header.discordUrl ? String(header.discordUrl) : undefined}
+              discordLabel={header.discordLabel ? String(header.discordLabel) : undefined}
+              howToJoinUrl={header.howToJoinUrl ? String(header.howToJoinUrl) : undefined}
+              howToJoinLabel={header.howToJoinLabel ? String(header.howToJoinLabel) : undefined}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
         <RouteLoaderLink href="/" className="text-base font-semibold tracking-tight">
-          <GradientText>Orbis</GradientText>
-          <span className="text-white/70"> Store</span>
+          <GradientText>{cfg.brand.name}</GradientText>
+          <span className="text-white/70"> {cfg.brand.storeSuffix}</span>
         </RouteLoaderLink>
 
-        <nav className="flex items-center gap-5 text-sm text-white/70">
+        <nav className="flex flex-wrap items-center justify-end gap-x-5 gap-y-2 text-sm text-white/70">
+          <RouteLoaderLink className="hover:text-white" href="/shop">
+            Store
+          </RouteLoaderLink>
           <RouteLoaderLink className="hover:text-white" href="/ranks">
             Ranks
+          </RouteLoaderLink>
+          <RouteLoaderLink className="hover:text-white" href="/crates">
+            Crates
+          </RouteLoaderLink>
+          <RouteLoaderLink className="hover:text-white" href="/battle-pass">
+            Battle Pass
+          </RouteLoaderLink>
+          <RouteLoaderLink className="hover:text-white" href="/orbs">
+            Orbs
           </RouteLoaderLink>
           <RouteLoaderLink className="hover:text-white" href="/link">
             Link

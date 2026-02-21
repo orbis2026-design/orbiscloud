@@ -47,10 +47,31 @@ export async function fetchBasket(ident: string): Promise<TebexBasket> {
 }
 
 export async function fetchListings(): Promise<TebexCategory[]> {
-  const res = await api<TebexListResponse<TebexCategory[]>>("/api/tebex/listings");
-  // Some responses might be raw arrays if proxied differently.
-  // @ts-ignore
-  return Array.isArray(res) ? (res as any) : (res.data ?? []);
+  // Client-side cache to avoid refetching listings for every ShopGrid instance.
+  // Tebex listings are relatively static; we refresh every few minutes.
+  const now = Date.now();
+  const ttlMs = 3 * 60 * 1000;
+
+  // Use a global cache so multiple bundles/pages share it.
+  const g: any = globalThis as any;
+  if (g.__orbisListingsCache && now - g.__orbisListingsCache.at < ttlMs) {
+    return g.__orbisListingsCache.data as TebexCategory[];
+  }
+  if (g.__orbisListingsInflight) {
+    return g.__orbisListingsInflight as Promise<TebexCategory[]>;
+  }
+
+  g.__orbisListingsInflight = (async () => {
+    const res = await api<TebexListResponse<TebexCategory[]>>("/api/tebex/listings");
+    // Some responses might be raw arrays if proxied differently.
+    // @ts-ignore
+    const data = Array.isArray(res) ? (res as any) : (res.data ?? []);
+    g.__orbisListingsCache = { at: Date.now(), data };
+    g.__orbisListingsInflight = null;
+    return data as TebexCategory[];
+  })();
+
+  return g.__orbisListingsInflight as Promise<TebexCategory[]>;
 }
 
 export async function addPackageToBasket(ident: string, packageId: number | string, quantity = 1) {

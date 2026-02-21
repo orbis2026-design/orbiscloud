@@ -1,17 +1,22 @@
-import { RankGrid } from "@/components/rank-grid";
+import { ShopGrid } from "@/components/shop-grid";
+import { TrustStrip } from "@/components/trust-strip";
 import { getSiteConfig } from "@/lib/site-config";
 
 export default async function RanksPage() {
   const cfg = await getSiteConfig();
+  const trustBadges = Array.isArray((cfg as any)?.shop?.trustBadges) ? (cfg as any).shop.trustBadges.map(String) : [];
 
   return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-semibold">{cfg.ranks.sectionTitle}</h1>
-      <p className="text-sm text-white/70 max-w-2xl">
-        These are the tier gradients and presentation. Once your Tebex packages are named (e.g.{" "}
-        <code className="text-white">Rank: Cirrus</code>), we auto-map and attach checkout.
-      </p>
-      <RankGrid />
+    <div className="space-y-6 max-w-4xl mx-auto">
+      <div className="rounded-3xl border border-white/10 bg-card p-6 shadow-soft">
+        <h1 className="text-2xl font-semibold">{cfg.ranks.sectionTitle}</h1>
+        <p className="mt-2 max-w-2xl text-sm text-white/70">Pick a tier. Delivery is tied to your Discord-linked identity.</p>
+        <div className="mt-4">
+          <TrustStrip items={trustBadges} compact />
+        </div>
+      </div>
+
+      <ShopGrid onlyCategoryKeys={["ranks"]} hideControls hideNote compactCards showBundles={false} />
     </div>
   );
 }

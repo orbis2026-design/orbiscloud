@@ -12,6 +12,7 @@ import { formatMoney } from "@/lib/money";
 import type { TebexCategory } from "@/lib/tebex-types";
 import type { SiteConfig } from "@/lib/site-config";
 import { useRouteLoader } from "@/components/route-loading";
+import { formatOrbsFromMoney } from "@/lib/orbs";
 
 const rankOrder: RankKey[] = ["cirrus", "cumulus", "stratus", "nimbus", "zenith"];
 
@@ -90,7 +91,13 @@ export function RankGrid() {
     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
       {rankOrder.map((k) => {
         const entry = mapped[k];
-        const price = entry?.price?.amount !== undefined ? formatMoney(entry.price.amount, entry.price.currency) : null;
+        const showOrbs = (cfg as any)?.orbs?.enabled !== false;
+        const price =
+          entry?.price?.amount !== undefined
+            ? showOrbs
+              ? formatOrbsFromMoney(entry.price.amount, entry.price.currency, cfg)
+              : formatMoney(entry.price.amount, entry.price.currency)
+            : null;
 
         return (
           <RankCard

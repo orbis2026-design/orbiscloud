@@ -27,5 +27,36 @@
   "nextUp": {
     "title": "Next up",
     "body": "Ranks now auto-map to Tebex packages by name. Next: identity gating via Orbis Cloud and webhook-driven delivery status."
+  },
+  "header": {
+    "enabled": true,
+    "serverLabel": "Server Address",
+    "serverIp": "play.orbis.net",
+    "copyLabel": "Copy to clipboard",
+    "discordUrl": "",
+    "discordLabel": "Join the Discord",
+    "howToJoinUrl": "",
+    "howToJoinLabel": "How To Join"
+  },
+  "footer": {
+    "disclaimer": "Not associated with Mojang or Microsoft.",
+    "links": [
+      {
+        "label": "Support",
+        "href": "/support"
+      },
+      {
+        "label": "Terms",
+        "href": "/terms"
+      },
+      {
+        "label": "Privacy",
+        "href": "/privacy"
+      },
+      {
+        "label": "Refund Policy",
+        "href": "/refunds"
+      }
+    ]
   }
 }

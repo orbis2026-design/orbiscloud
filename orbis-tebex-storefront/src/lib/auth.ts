@@ -15,24 +15,18 @@ export const authOptions: NextAuthOptions = {
     async jwt({ token, account, profile }) {
       // Persist OAuth access token + Discord user id into the JWT.
       if (account?.access_token) {
-        // @ts-expect-error - custom token fields
         token.accessToken = account.access_token;
       }
       if (profile && typeof (profile as any).id === "string") {
-        // @ts-expect-error - custom token fields
         token.discordId = (profile as any).id;
-        // @ts-expect-error - custom token fields
         token.discordUsername = (profile as any).username ?? token.discordUsername;
       }
       return token;
     },
     async session({ session, token }) {
       // Expose to server routes via getServerSession.
-      // @ts-expect-error - custom session fields
       session.accessToken = token.accessToken;
-      // @ts-expect-error - custom session fields
       session.discordId = token.discordId;
-      // @ts-expect-error - custom session fields
       session.discordUsername = token.discordUsername;
       return session;
     },
