@@ -216,10 +216,7 @@ export function ShopGrid({
 
     const matchItem = (i: ShopItem) => {
       if (!query) return true;
-      const hay = `${i.title}
-${i.blurb ?? ""}
-${i.lore.join("
-")}`;
+      const hay = `${i.title}\n${i.blurb ?? ""}\n${i.lore.join("\n")}`;
       return norm(hay).includes(query);
     };
 
