@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { fetchLinkedAccounts } from "@/lib/orbis-cloud";
+import { fetchLinkedAccountsForDiscord } from "@/lib/orbis-cloud";
 import { tebexPost } from "@/lib/tebex";
 
 function clientIp(req: Request): string | undefined {
@@ -32,7 +32,7 @@ export async function POST(req: Request) {
   }
 
   // Verify the requested UUID belongs to this Discord account.
-  const accounts = await fetchLinkedAccounts(accessToken);
+  const accounts = await fetchLinkedAccountsForDiscord(accessToken, discordId);
   const target = accounts.find((a) => normUuid(a.uuid) === normUuid(uuid));
   if (!target) {
     return NextResponse.json({ error: "UUID is not linked to this Discord" }, { status: 403 });

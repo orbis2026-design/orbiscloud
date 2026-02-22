@@ -25,7 +25,9 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   const tabs = [
     { href: "/admin", label: "Dashboard" },
     { href: "/admin/settings", label: "Settings" },
+    { href: "/admin/catalog", label: "Catalog" },
     { href: "/admin/audit", label: "Audit" },
+    { href: "/admin/transactions", label: "Transactions" },
     { href: "/studio", label: "Studio" },
   ];
 

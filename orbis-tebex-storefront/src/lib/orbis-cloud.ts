@@ -1,10 +1,23 @@
 import crypto from "crypto";
+import { z } from "zod";
 
 export type LinkedAccount = {
   uuid: string;
   ign: string;
   discordId: string;
 };
+
+const linkedResponseSchema = z.object({
+  discord_id: z.union([z.string(), z.number()]).optional(),
+  accounts: z
+    .array(
+      z.object({
+        uuid: z.string().min(1),
+        ign: z.string().min(1),
+      }),
+    )
+    .default([]),
+});
 
 function mustEnv(key: string): string {
   const v = process.env[key];
@@ -87,10 +100,29 @@ export async function fetchLinkedAccounts(discordAccessToken: string): Promise<L
     bearerDiscordToken: discordAccessToken,
     timeoutMs: 6000,
   });
-  const did = String((data as any)?.discord_id ?? "");
-  const raw = Array.isArray((data as any)?.accounts) ? ((data as any).accounts as any[]) : [];
+  const parsed = linkedResponseSchema.parse(data);
+  const did = String(parsed.discord_id ?? "");
 
-  return raw
-    .filter((a) => a && typeof a.uuid === "string" && typeof a.ign === "string")
-    .map((a) => ({ uuid: a.uuid, ign: a.ign, discordId: did }));
+  return parsed.accounts.map((a) => ({ uuid: a.uuid, ign: a.ign, discordId: did }));
+}
+
+export async function fetchLinkedAccountsForDiscord(
+  discordAccessToken: string,
+  expectedDiscordId: string,
+): Promise<LinkedAccount[]> {
+  const accounts = await fetchLinkedAccounts(discordAccessToken);
+  const normalizedExpected = expectedDiscordId.trim();
+
+  if (!normalizedExpected) {
+    throw new Error("Missing expected Discord ID for linked account check");
+  }
+
+  if (accounts.length > 0) {
+    const mismatch = accounts.some((a) => a.discordId !== normalizedExpected);
+    if (mismatch) {
+      throw new Error("Orbis Cloud linked response Discord mismatch");
+    }
+  }
+
+  return accounts;
 }

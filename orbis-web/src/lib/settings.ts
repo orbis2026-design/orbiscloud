@@ -1,3 +1,4 @@
+import { unstable_cache } from "next/cache";
 import { prisma } from "@/lib/db";
 
 export type ThemeSettings = {
@@ -14,9 +15,17 @@ export type StoreSettings = {
   featuredKeys?: string[];
 };
 
+const getSiteSettingsCached = unstable_cache(
+  async () => {
+    const row = await prisma.siteSettings.findUnique({ where: { id: 1 } });
+    return row ?? (await prisma.siteSettings.create({ data: { id: 1, theme: {}, store: {} } }));
+  },
+  ["site-settings"],
+  { revalidate: 60, tags: ["settings"] },
+);
+
 export async function getSiteSettings() {
-  const row = await prisma.siteSettings.findUnique({ where: { id: 1 } });
-  return row ?? (await prisma.siteSettings.create({ data: { id: 1, theme: {}, store: {} } }));
+  return getSiteSettingsCached();
 }
 
 export async function getThemeSettings(): Promise<ThemeSettings> {

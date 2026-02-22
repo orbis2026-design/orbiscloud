@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeTebexSignature, verifyTebexSignature } from "@/lib/tebex/webhook";
+import { computeTebexSignature, verifyTebexSignature } from "./webhook";
 
 describe("Tebex webhook signature", () => {
   it("computes a stable signature and verifies it", () => {
