@@ -63,3 +63,40 @@ tasks.withType(Jar).configureEach {
 tasks.withType(ProcessResources).configureEach {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
+
+
+tasks.register('forbidLegacySchedulerUsage') {
+    group = 'verification'
+    description = 'Fails the build when legacy Bukkit scheduler APIs are used.'
+    doLast {
+        def forbiddenPatterns = [
+                'Bukkit.getScheduler(',
+                '.runTask(',
+                '.runTaskLater(',
+                '.runTaskTimer(',
+                '.runTaskAsynchronously(',
+                '.runTaskLaterAsynchronously(',
+                '.runTaskTimerAsynchronously('
+        ]
+
+        def offenders = []
+        fileTree('src/main/java') {
+            include '**/*.java'
+        }.each { file ->
+            def text = file.getText('UTF-8')
+            forbiddenPatterns.each { pattern ->
+                if (text.contains(pattern)) {
+                    offenders << "${file}: ${pattern}"
+                }
+            }
+        }
+
+        if (!offenders.isEmpty()) {
+            throw new GradleException('Legacy scheduler API usage detected:\n' + offenders.join('\n'))
+        }
+    }
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('forbidLegacySchedulerUsage')
+}
