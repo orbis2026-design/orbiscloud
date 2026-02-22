@@ -41,6 +41,24 @@ export function StudioPageEditorClient({
 }: StudioPageEditorClientProps) {
   const [previewBlocks, setPreviewBlocks] = useState<Block[]>(initialPreviewBlocks);
   const [previewError, setPreviewError] = useState<string | null>(initialPreviewError);
+  const [showThirds, setShowThirds] = useState(false);
+  const [showSafeArea, setShowSafeArea] = useState(false);
+  const [showScanHints, setShowScanHints] = useState(false);
+  const [precisionMode, setPrecisionMode] = useState(false);
+
+  const warnings = precisionMode
+    ? [
+        previewBlocks.filter((b) => b.type === "CTA").length > 1
+          ? "More than one CTA block detected. Keep one dominant CTA above the fold."
+          : null,
+        previewBlocks.some((b) => b.type === "Hero" && (!b.ctaLabel || !b.ctaHref))
+          ? "Hero block missing CTA label or URL."
+          : null,
+        previewBlocks.some((b) => b.type === "Gallery" && b.imageUrls.length === 0)
+          ? "Gallery block has no images."
+          : null,
+      ].filter(Boolean) as string[]
+    : [];
 
   return (
     <div className="space-y-6">
@@ -95,11 +113,69 @@ Milestone 5 in progress: media asset browser integration is now available in ima
 
         <Card>
           <CardContent className="space-y-3">
-            <div className="text-sm font-semibold text-white/85">Preview (live)</div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-sm font-semibold text-white/85">Preview (live)</div>
+              <div className="flex flex-wrap gap-2 text-xs text-white/70">
+                <label className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1">
+                  <input type="checkbox" checked={showThirds} onChange={(e) => setShowThirds(e.target.checked)} />
+                  Thirds
+                </label>
+                <label className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1">
+                  <input type="checkbox" checked={showSafeArea} onChange={(e) => setShowSafeArea(e.target.checked)} />
+                  Safe area
+                </label>
+                <label className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1">
+                  <input type="checkbox" checked={showScanHints} onChange={(e) => setShowScanHints(e.target.checked)} />
+                  F/Z hints
+                </label>
+                <label className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1">
+                  <input type="checkbox" checked={precisionMode} onChange={(e) => setPrecisionMode(e.target.checked)} />
+                  Precision mode
+                </label>
+              </div>
+            </div>
+            {warnings.length ? (
+              <div className="rounded-xl border border-amber-300/20 bg-amber-300/10 p-3 text-xs text-amber-100">
+                <div className="font-semibold">Precision warnings</div>
+                <ul className="mt-1 list-disc pl-4">
+                  {warnings.map((w) => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {previewError ? (
               <div className="rounded-xl border border-rose-400/20 bg-rose-400/10 p-3 text-xs text-rose-100">{previewError}</div>
             ) : (
-              <BlocksRenderer blocks={previewBlocks} />
+              <div
+                className="relative rounded-xl border border-white/10 p-2"
+                style={
+                  precisionMode
+                    ? {
+                        backgroundImage:
+                          "linear-gradient(rgba(255,255,255,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.05) 1px, transparent 1px)",
+                        backgroundSize: "8px 8px",
+                      }
+                    : undefined
+                }
+              >
+                <BlocksRenderer blocks={previewBlocks} />
+                {showThirds ? (
+                  <div className="pointer-events-none absolute inset-2 rounded-xl border border-cyan-300/20">
+                    <div className="absolute left-1/3 top-0 h-full w-px bg-cyan-300/30" />
+                    <div className="absolute left-2/3 top-0 h-full w-px bg-cyan-300/30" />
+                    <div className="absolute top-1/3 left-0 h-px w-full bg-cyan-300/30" />
+                    <div className="absolute top-2/3 left-0 h-px w-full bg-cyan-300/30" />
+                  </div>
+                ) : null}
+                {showSafeArea ? <div className="pointer-events-none absolute inset-8 rounded-xl border-2 border-dashed border-emerald-300/35" /> : null}
+                {showScanHints ? (
+                  <div className="pointer-events-none absolute inset-2">
+                    <div className="absolute left-4 top-4 text-[10px] uppercase tracking-wide text-fuchsia-200/80">F scan</div>
+                    <div className="absolute right-4 bottom-4 text-[10px] uppercase tracking-wide text-fuchsia-200/80">Z scan</div>
+                  </div>
+                ) : null}
+              </div>
             )}
           </CardContent>
         </Card>
