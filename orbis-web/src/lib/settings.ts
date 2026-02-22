@@ -32,33 +32,21 @@ function isMissingSiteSettingsTable(error: unknown) {
   );
 }
 
-function isDuplicateRelationError(error: unknown) {
-  return (
-    error instanceof Prisma.PrismaClientKnownRequestError &&
-    error.code === "P2010" &&
-    String(error.meta?.code ?? "") === "42P07"
-  );
-}
-
 async function ensureSiteSettingsTable() {
-  try {
-    await prisma.$executeRawUnsafe(`
-      CREATE TABLE IF NOT EXISTS public.site_settings (
-        id INTEGER NOT NULL PRIMARY KEY DEFAULT 1,
-        theme JSONB NOT NULL DEFAULT '{}'::jsonb,
-        store JSONB NOT NULL DEFAULT '{}'::jsonb,
-        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        "updatedById" TEXT
-      )
-    `);
-  } catch (error) {
-    if (!isDuplicateRelationError(error)) throw error;
-  }
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "site_settings" (
+      "id" INTEGER NOT NULL PRIMARY KEY DEFAULT 1,
+      "theme" JSONB NOT NULL DEFAULT '{}',
+      "store" JSONB NOT NULL DEFAULT '{}',
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedById" TEXT
+    )
+  `);
 
   await prisma.$executeRawUnsafe(`
-    INSERT INTO public.site_settings (id, theme, store)
+    INSERT INTO "site_settings" ("id", "theme", "store")
     VALUES (1, '{}'::jsonb, '{}'::jsonb)
-    ON CONFLICT (id) DO NOTHING
+    ON CONFLICT ("id") DO NOTHING
   `);
 }
 
