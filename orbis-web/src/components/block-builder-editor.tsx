@@ -87,7 +87,7 @@ export function BlockBuilderEditor({
   name: string;
   initialJson: string;
   onPreviewChange?: (next: { blocks: Block[]; error: string | null }) => void;
-  mediaAssets?: Array<{ id: string; url: string; alt: string }>;
+  mediaAssets?: Array<{ id: string; url: string; alt: string; assetType: string }>;
 }) {
   const initial = useMemo(() => parseJson(initialJson), [initialJson]);
   const [blocks, setBlocks] = useState<Block[]>(initial.blocks);
@@ -251,7 +251,7 @@ export function BlockBuilderEditor({
                           <option value="">Choose from Media library…</option>
                           {mediaAssets.map((asset) => (
                             <option key={asset.id} value={asset.url}>
-                              {asset.alt ? `${asset.alt} — ${asset.url}` : asset.url}
+                              {asset.alt ? `[${asset.assetType}] ${asset.alt} — ${asset.url}` : `[${asset.assetType}] ${asset.url}`}
                             </option>
                           ))}
                         </select>

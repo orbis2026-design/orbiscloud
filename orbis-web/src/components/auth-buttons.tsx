@@ -24,12 +24,13 @@ export async function AuthButtons() {
 
   return (
     <form
+      className="inline-flex"
       action={async () => {
         "use server";
         await signOut({ redirectTo: "/" });
       }}
     >
-      <Button type="submit" variant="subtle" size="sm">
+      <Button type="submit" variant="subtle" size="sm" className="h-9">
         Sign out
       </Button>
     </form>
