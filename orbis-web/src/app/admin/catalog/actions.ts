@@ -1,6 +1,7 @@
 "use server";
 
 import { z } from "zod";
+import { revalidatePath } from "next/cache";
 import { requireRole } from "@/lib/session";
 import { prisma } from "@/lib/db";
 import { auditLog } from "@/lib/audit";
@@ -22,6 +23,11 @@ const TebexCategorySchema = z.object({
 
 const TebexListingsSchema = z.object({
   data: z.array(TebexCategorySchema),
+});
+
+const UpdateProductImageSchema = z.object({
+  key: z.string().min(1),
+  imageUrl: z.string().trim().max(2000).optional(),
 });
 
 function categoryToKey(raw: string) {
@@ -98,5 +104,34 @@ export async function syncTebexCatalogAction() {
     metadata: { upserted },
   });
 
+  revalidatePath("/admin/catalog");
+  revalidatePath("/store");
+
   return { upserted };
+}
+
+
+export async function updateProductImageAction(input: { key: string; imageUrl: string }) {
+  const session = await requireRole(["ADMIN"]);
+  const parsed = UpdateProductImageSchema.safeParse(input);
+  if (!parsed.success) throw new Error("Invalid product image payload");
+
+  const imageUrl = parsed.data.imageUrl?.trim();
+  await prisma.product.update({
+    where: { key: parsed.data.key },
+    data: { imageUrl: imageUrl ? imageUrl : null },
+  });
+
+  await auditLog({
+    actorUserId: session.user?.id ?? null,
+    actorEmail: session.user?.email ?? null,
+    action: "admin.catalog.product-image.update",
+    targetType: "product",
+    targetId: parsed.data.key,
+    metadata: { imageUrl: imageUrl ?? null },
+  });
+
+  revalidatePath("/admin/catalog");
+  revalidatePath("/store");
+  revalidatePath(`/store/package/${parsed.data.key}`);
 }

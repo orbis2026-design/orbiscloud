@@ -10,6 +10,7 @@ export type ProductRow = {
   lore: string[];
   rarity: string;
   orbsPrice: number;
+  imageUrl?: string;
   active: boolean;
 };
 
@@ -23,6 +24,7 @@ function normalize(r: any): ProductRow {
     lore: Array.isArray(r.lore) ? (r.lore as string[]) : [],
     rarity: r.rarity,
     orbsPrice: r.orbsPrice,
+    imageUrl: typeof r.imageUrl === "string" ? r.imageUrl : undefined,
     active: r.active,
   };
 }

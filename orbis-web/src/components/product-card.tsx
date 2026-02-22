@@ -68,8 +68,14 @@ export function ProductCard({
       }}
     >
       <CardContent className="flex h-full flex-col">
-        <div className="mb-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-[11px] uppercase tracking-wide text-white/55">
-          Image / Icon / Banner / Logo / Product placeholder
+        <div className="mb-3 overflow-hidden rounded-xl border border-white/10 bg-black/20">
+          {product.imageUrl ? (
+            <img src={product.imageUrl} alt={product.title} className="h-36 w-full object-cover" loading="lazy" />
+          ) : (
+            <div className="px-3 py-2 text-[11px] uppercase tracking-wide text-white/55">
+              Image / Icon / Banner / Logo / Product placeholder
+            </div>
+          )}
         </div>
         <div className="flex items-start justify-between gap-3">
           <div>

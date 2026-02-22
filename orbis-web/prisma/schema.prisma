@@ -109,6 +109,7 @@ model Product {
   lore          Json     @default("[]") // string[]
   rarity        String   @default("rare")
   orbsPrice     Int
+  imageUrl      String?
   tebexPackageId String?
   active        Boolean  @default(true)
   createdAt     DateTime @default(now())

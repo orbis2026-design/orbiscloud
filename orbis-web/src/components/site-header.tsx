@@ -22,7 +22,7 @@ export async function SiteHeader() {
   const role = session?.user?.role ?? "USER";
   const theme = await getThemeSettings();
   const store = await getStoreSettings();
-  const serverIp = process.env.NEXT_PUBLIC_SERVER_IP?.trim() || "play.orbis.net";
+  const serverIp = process.env.NEXT_PUBLIC_SERVER_IP?.trim() || "mc.playorbis.org";
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-slate-950/70 backdrop-blur">
