@@ -1,0 +1,45 @@
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  reactStrictMode: true,
+  experimental: {
+    // App Router is default in Next 15. Keep server actions enabled.
+    serverActions: {
+      bodySizeLimit: "2mb",
+    },
+  },
+  images: {
+    // Local uploads live in /public/uploads; allow same-origin.
+    remotePatterns: [],
+  },
+  async headers() {
+    // Security headers: CSP is intentionally conservative. Adjust as you add embeds.
+    const isProd = process.env.NODE_ENV === "production";
+    const csp = [
+      "default-src 'self'",
+      "img-src 'self' data: blob:",
+      "style-src 'self' 'unsafe-inline'",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+      "connect-src 'self'",
+      "frame-ancestors 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+    ].join("; ");
+
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Permissions-Policy", value: "geolocation=(), microphone=(), camera=()" },
+          ...(isProd ? [{ key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains; preload" }] : []),
+          ...(isProd ? [{ key: "Content-Security-Policy", value: csp }] : []),
+        ],
+      },
+    ];
+  },
+};
+
+export default nextConfig;

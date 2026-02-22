@@ -1,0 +1,24 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --font-sans: ui-sans-serif;
+}
+
+html, body {
+  height: 100%;
+}
+
+body {
+  @apply bg-slate-950 text-white antialiased;
+}
+
+a {
+  @apply text-white/90 hover:text-white;
+}
+
+.container {
+  @apply mx-auto w-full max-w-6xl px-4;
+}

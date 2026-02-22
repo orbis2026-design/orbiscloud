@@ -1,0 +1,76 @@
+"use client";
+
+import React, { useMemo, useState, useTransition } from "react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Lore } from "@/components/lore";
+import { formatOrbs } from "@/lib/orbs";
+import type { ProductRow } from "@/lib/store";
+import { addToCartAction } from "@/app/store/actions";
+
+const rarityBadge: Record<string, string> = {
+  common: "border-slate-400/20 bg-slate-400/10 text-slate-100",
+  uncommon: "border-emerald-400/20 bg-emerald-400/10 text-emerald-100",
+  rare: "border-sky-400/20 bg-sky-400/10 text-sky-100",
+  epic: "border-violet-400/20 bg-violet-400/10 text-violet-100",
+  mythic: "border-pink-400/20 bg-pink-400/10 text-pink-100",
+  legend: "border-amber-400/20 bg-amber-400/10 text-amber-100",
+};
+
+export function ProductCard({
+  product,
+  currencySymbol,
+  featured,
+}: {
+  product: ProductRow;
+  currencySymbol: string;
+  featured?: boolean;
+}) {
+  const [showDetails, setShowDetails] = useState(false);
+  const [pending, start] = useTransition();
+
+  const badgeCls = useMemo(() => rarityBadge[product.rarity] ?? rarityBadge.rare, [product.rarity]);
+
+  return (
+    <Card className={featured ? "border-white/20 bg-white/[0.05]" : ""}>
+      <CardContent className="flex h-full flex-col">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className="text-lg font-semibold">{product.title}</div>
+            {product.blurb ? <div className="mt-1 text-sm text-white/60">{product.blurb}</div> : null}
+          </div>
+          <Badge className={badgeCls}>{product.rarity.toUpperCase()}</Badge>
+        </div>
+
+        <div className="mt-4 flex items-center justify-between">
+          <div className="text-sm text-white/60">Price</div>
+          <div className="text-base font-semibold">{formatOrbs(product.orbsPrice, currencySymbol)}</div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            onClick={() => start(async () => addToCartAction({ key: product.key, qty: 1 }))}
+            disabled={pending}
+          >
+            {pending ? "Adding…" : "Buy"}
+          </Button>
+          <Button size="sm" variant="subtle" onClick={() => setShowDetails((v) => !v)}>
+            {showDetails ? "Hide details" : "See all details"}
+          </Button>
+        </div>
+
+        {showDetails ? (
+          <div className="mt-4 rounded-xl border border-white/10 bg-black/20 p-3">
+            <Lore lines={product.lore} />
+          </div>
+        ) : null}
+
+        <div className="mt-auto pt-3 text-xs text-white/35">
+          Delivery: instant (or queue-based). Refunds require staff review.
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
