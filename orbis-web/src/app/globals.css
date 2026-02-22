@@ -3,22 +3,90 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: dark;
   --font-sans: ui-sans-serif;
+
+  /* Color tokens */
+  --bg: 222 47% 11%;
+  --fg: 210 40% 98%;
+  --muted-fg: 215 20% 70%;
+  --surface: 220 20% 17%;
+  --primary: 199 89% 58%;
+  --secondary: 217 91% 60%;
+  --accent: 187 92% 42%;
+  --surface-border: rgba(255, 255, 255, 0.12);
+  --focus-ring: hsl(199 89% 58% / 0.45);
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --border-w: 1px;
+
+  /* Typography tokens */
+  --type-xs: 0.75rem;
+  --type-sm: 0.875rem;
+  --type-md: 1rem;
+  --type-lg: 1.125rem;
+
+  /* Spacing tokens */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+
+  /* Motion tokens */
+  --motion-fast: 150ms;
+  --motion-base: 190ms;
+  --motion-slow: 220ms;
+  --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  color-scheme: dark;
 }
 
-html, body {
+html[data-theme="light"] {
+  --bg: 210 40% 98%;
+  --fg: 222 47% 11%;
+  --muted-fg: 215 20% 35%;
+  --surface: 210 40% 95%;
+  --surface-border: rgba(15, 23, 42, 0.15);
+  --focus-ring: rgba(37, 99, 235, 0.35);
+  color-scheme: light;
+}
+
+html,
+body {
   height: 100%;
 }
 
 body {
-  @apply bg-slate-950 text-white antialiased;
+  background: hsl(var(--bg));
+  color: hsl(var(--fg));
+  @apply antialiased;
 }
 
 a {
-  @apply text-white/90 hover:text-white;
+  color: hsl(var(--fg) / 0.9);
+  transition: color var(--motion-fast) var(--motion-ease);
+}
+
+a:hover {
+  color: var(--fg);
 }
 
 .container {
   @apply mx-auto w-full max-w-6xl px-4;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
 }

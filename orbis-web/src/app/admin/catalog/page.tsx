@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { syncTebexCatalogAction } from "./actions";
+import { syncTebexCatalogAction, updateProductImageAction } from "./actions";
 
 export default async function AdminCatalogPage() {
   const [totalProducts, tebexProducts, recent] = await Promise.all([
@@ -11,13 +11,20 @@ export default async function AdminCatalogPage() {
       where: { tebexPackageId: { not: null } },
       orderBy: { updatedAt: "desc" },
       take: 20,
-      select: { key: true, title: true, category: true, orbsPrice: true, tebexPackageId: true, updatedAt: true },
+      select: { key: true, title: true, category: true, orbsPrice: true, imageUrl: true, tebexPackageId: true, updatedAt: true },
     }),
   ]);
 
   async function syncAction() {
     "use server";
     await syncTebexCatalogAction();
+  }
+
+  async function updateImageAction(formData: FormData) {
+    "use server";
+    const key = String(formData.get("key") ?? "");
+    const imageUrl = String(formData.get("imageUrl") ?? "");
+    await updateProductImageAction({ key, imageUrl });
   }
 
   return (
@@ -49,6 +56,16 @@ export default async function AdminCatalogPage() {
                   </div>
                   <div className="text-xs text-white/45">{p.orbsPrice} · {new Date(p.updatedAt).toLocaleString()}</div>
                 </div>
+                <form action={updateImageAction} className="mt-3 flex flex-wrap items-center gap-2">
+                  <input type="hidden" name="key" value={p.key} />
+                  <input
+                    name="imageUrl"
+                    defaultValue={p.imageUrl ?? ""}
+                    placeholder="https://..."
+                    className="h-9 min-w-[260px] flex-1 rounded-xl border border-white/10 bg-white/5 px-3 text-xs text-white/80"
+                  />
+                  <Button type="submit" size="sm" variant="subtle">Save image</Button>
+                </form>
               </div>
             ))
           ) : (

@@ -10,6 +10,7 @@ export type ProductRow = {
   lore: string[];
   rarity: string;
   orbsPrice: number;
+  imageUrl?: string;
   active: boolean;
 };
 
@@ -23,6 +24,7 @@ function normalize(r: any): ProductRow {
     lore: Array.isArray(r.lore) ? (r.lore as string[]) : [],
     rarity: r.rarity,
     orbsPrice: r.orbsPrice,
+    imageUrl: typeof r.imageUrl === "string" ? r.imageUrl : undefined,
     active: r.active,
   };
 }
@@ -41,6 +43,16 @@ export async function listActiveProductsByCategory(category: string): Promise<Pr
   );
 
   return fetchCategory();
+}
+
+export async function listActiveCategories(): Promise<string[]> {
+  const rows = await prisma.product.findMany({
+    where: { active: true },
+    select: { category: true },
+    distinct: ["category"],
+    orderBy: { category: "asc" },
+  });
+  return rows.map((r) => r.category);
 }
 
 export async function getProductByKey(key: string): Promise<ProductRow | null> {
