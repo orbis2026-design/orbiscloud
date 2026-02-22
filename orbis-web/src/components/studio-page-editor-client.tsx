@@ -25,7 +25,7 @@ type StudioPageEditorClientProps = {
   initialJson: string;
   initialPreviewBlocks: Block[];
   initialPreviewError: string | null;
-  mediaAssets: Array<{ id: string; url: string; alt: string }>;
+  mediaAssets: Array<{ id: string; url: string; alt: string; assetType: string }>;
   complianceMode: "warn" | "block";
   complianceBlockedPhrases: string[];
   complianceSafeSnippets: string[];

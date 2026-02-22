@@ -27,7 +27,7 @@ export default async function PageEditor({ params }: { params: Promise<{ id: str
     prisma.media.findMany({
       orderBy: { createdAt: "desc" },
       take: 60,
-      select: { id: true, url: true, alt: true },
+      select: { id: true, url: true, alt: true, assetType: true },
     }),
     getSiteSettings(),
   ]);
@@ -85,7 +85,7 @@ export default async function PageEditor({ params }: { params: Promise<{ id: str
       initialJson={initialJson}
       initialPreviewBlocks={previewBlocks}
       initialPreviewError={previewError}
-      mediaAssets={media.map((item) => ({ id: item.id, url: item.url, alt: item.alt ?? "" }))}
+      mediaAssets={media.map((item) => ({ id: item.id, url: item.url, alt: item.alt ?? "", assetType: item.assetType ?? "image" }))}
       complianceMode={compliance.mode}
       complianceBlockedPhrases={compliance.blockedPhrases}
       complianceSafeSnippets={COMPLIANCE_SAFE_SNIPPETS}

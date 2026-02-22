@@ -10,6 +10,13 @@
   - `MEDIA_S3_PUBLIC_BASE_URL`
   - optional `MEDIA_S3_ENDPOINT` for R2/MinIO/S3-compatible APIs
 
+Studio media metadata (per upload):
+
+- `assetType`: `image|icon|border|render|background|sticker|logo|banner|product`
+- `tags`: comma-separated labels
+- `relatedCategory` / `relatedProductKey` link assets to store entities
+- `focalX` / `focalY` focal point values in range `0..1`
+
 ## Orbis/Tebex
 
 See `.env.example` for required `ORBIS_*` and `TEBEX_*` variables.
