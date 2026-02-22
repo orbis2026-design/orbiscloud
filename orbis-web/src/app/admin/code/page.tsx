@@ -99,6 +99,7 @@ export default async function AdminCodePage({
               <div className="rounded-xl border border-rose-400/20 bg-rose-400/10 p-3 text-sm text-rose-100">{error}</div>
             ) : (
               <AdminCodeEditorClient
+                key={file}
                 filePath={file}
                 initialContent={content}
                 updatedAt={updatedAt}

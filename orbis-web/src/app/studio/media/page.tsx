@@ -60,24 +60,18 @@ export default async function StudioMedia({
 
       <Card>
         <CardContent>
-          <form action={upload} className="grid gap-3 md:grid-cols-3">
+          <form action={upload} encType="multipart/form-data" className="grid gap-3 md:grid-cols-3">
             <div className="space-y-1 md:col-span-2">
-              <div className="text-xs text-white/60">File</div>
+              <div className="text-xs text-white/60">Files</div>
               <input
-                name="file"
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif"
-                required
-                className="block w-full cursor-pointer rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/70 file:mr-3 file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:py-2 file:text-sm file:text-white hover:bg-white/10"
-              />
-              <input
-                name="files"
+                name="files[]"
                 type="file"
                 multiple
+                required
                 accept="image/png,image/jpeg,image/webp,image/gif"
                 className="block w-full cursor-pointer rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/70 file:mr-3 file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:py-2 file:text-sm file:text-white hover:bg-white/10"
               />
-              <div className="text-[11px] text-white/40">png/jpg/webp/gif, max 3MB</div>
+              <div className="text-[11px] text-white/40">Upload one or more files (png/jpg/webp/gif, max 3MB each)</div>
             </div>
             <div className="space-y-1">
               <div className="text-xs text-white/60">Alt text</div>

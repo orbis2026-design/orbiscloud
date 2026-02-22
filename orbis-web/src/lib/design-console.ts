@@ -1,152 +1,227 @@
-export type DesignConsoleConfig = {
-  presets: {
-    activePreset: string;
-    available: string[];
-  };
-  theme: {
-    primary: string;
-    secondary: string;
-    accent: string;
-    neutralBase: string;
-    semanticSuccess: string;
-    semanticWarn: string;
-    semanticError: string;
-    gradientHero: string;
-    darkModeAuto: boolean;
-    manualThemeStyle: "dropdown" | "pill" | "icon";
-    contrastAutoFix: boolean;
-  };
-  style: {
-    radiusScale: number;
-    borderThickness: number;
-    glassmorphism: boolean;
-    cardFrameMode: boolean;
-    shadowIntensity: number;
-    glowEnabled: boolean;
-  };
-  typography: {
-    headingFont: string;
-    bodyFont: string;
-    monoFont: string;
-    typeScale: "compact" | "standard" | "spacious";
-    headingWeight: number;
-    bodyLineHeight: number;
-    gradientHeaders: boolean;
-  };
-  layout: {
-    baseGrid: 4 | 6 | 8;
-    containerWidth: "lg" | "xl" | "2xl";
-    sectionPadding: "tight" | "normal" | "hero";
-    ruleOfThirdsOverlay: boolean;
-    safeAreaOverlay: boolean;
-    rhythmChecker: boolean;
-  };
-  motion: {
-    speed: "150ms" | "190ms" | "220ms";
-    easing: "standard" | "overshoot" | "subtle";
-    reducedMotionRespect: boolean;
-    ctaMicroBounce: boolean;
-    bestValueShimmer: boolean;
-    motionBudgetLimiter: boolean;
-  };
-  storeUx: {
-    headerLayout: "left" | "center" | "split" | "minimal";
-    stickyHeader: boolean;
-    primaryButtonStyle: "solid" | "gradient" | "outline" | "glass";
-    stickyBuyCtaMobile: boolean;
-    trustBarDensity: "compact" | "standard" | "spacious";
-    promoTemplate: "sale" | "new" | "limited";
-  };
-  preview: {
-    device: "desktop" | "mobile";
-    reducedMotion: boolean;
-    showThirds: boolean;
-    showSafeArea: boolean;
-  };
-  guardrails: {
-    contrastAA: boolean;
-    tapTargetCheck: boolean;
-    busyUiWarnings: boolean;
-  };
-};
+import { z } from "zod";
+
+const themeTabSchema = z.object({
+  bg: z.string(),
+  surface: z.string(),
+  text: z.string(),
+  mutedText: z.string(),
+  primary: z.string(),
+  primaryForeground: z.string(),
+  secondary: z.string(),
+  accent: z.string(),
+  success: z.string(),
+  warning: z.string(),
+  error: z.string(),
+  gradientHero: z.string(),
+});
+
+const typographyTabSchema = z.object({
+  fontSans: z.string(),
+  fontMono: z.string(),
+  headingWeight: z.number().min(500).max(900),
+  baseFontSize: z.string(),
+  lineHeight: z.number().min(1.2).max(2),
+  headingGradient: z.boolean(),
+  advanced: z.object({
+    hyphenation: z.boolean(),
+    localeAwareSpacing: z.boolean(),
+    rtlMode: z.boolean(),
+    priceScale: z.number().min(0.8).max(1.6),
+  }),
+});
+
+const layoutTabSchema = z.object({
+  containerWidth: z.enum(["lg", "xl", "2xl"]),
+  sectionPadding: z.enum(["tight", "normal", "hero"]),
+  radiusMd: z.number().min(4).max(28),
+  radiusLg: z.number().min(8).max(36),
+  borderWidth: z.number().min(0).max(4),
+  shadowStrength: z.number().min(0).max(5),
+  advanced: z.object({
+    headerDensity: z.enum(["compact", "balanced", "roomy"]),
+    footerLayout: z.enum(["dense", "readable"]),
+    tapTargetMin44: z.boolean(),
+  }),
+});
+
+const componentsTabSchema = z.object({
+  buttonStyle: z.enum(["solid", "gradient", "outline", "glass"]),
+  cardStyle: z.enum(["flat", "elevated", "framed"]),
+  inputStyle: z.enum(["soft", "outlined", "underlined"]),
+  bestValueStyle: z.enum(["ribbon", "glow", "frame"]),
+  limitedStyle: z.enum(["badge", "frame", "glow"]),
+  trustBarProminence: z.enum(["tiny", "standard", "strong"]),
+  advanced: z.object({
+    hoverBehavior: z.enum(["none", "lift", "tilt"]),
+    iconBorderPairingAuto: z.boolean(),
+    bundleGroupingStyle: z.enum(["stacked", "rail"]),
+  }),
+});
+
+const motionTabSchema = z.object({
+  speed: z.enum(["150ms", "190ms", "220ms"]),
+  easing: z.enum(["standard", "subtle", "overshoot"]),
+  reducedMotionRespect: z.boolean(),
+  reducedMotionForce: z.boolean(),
+  motionBudgetLimiter: z.boolean(),
+  advanced: z.object({
+    ctaMicroBounce: z.boolean(),
+    shimmer: z.boolean(),
+    cardHoverFx: z.boolean(),
+  }),
+});
+
+const storeUxTabSchema = z.object({
+  headerLayout: z.enum(["left", "center", "split", "minimal"]),
+  stickyHeader: z.boolean(),
+  stickyBuyCtaMobile: z.boolean(),
+  categorySwitchStyle: z.enum(["rail", "grid", "pills"]),
+  salePriceMode: z.enum(["strike", "badge"]),
+  promoTemplate: z.enum(["sale", "new", "limited"]),
+  advanced: z.object({
+    searchSuggestionStyle: z.enum(["subtle", "bold"]),
+    breadcrumbsEmphasis: z.enum(["low", "normal", "high"]),
+    cartCtaLocation: z.enum(["header", "bottom-bar"]),
+  }),
+});
+
+const zonesSchema = z.object({
+  header: z.object({ surface: z.string().optional(), text: z.string().optional() }),
+  footer: z.object({ surface: z.string().optional(), text: z.string().optional() }),
+  store: z.object({ surface: z.string().optional(), text: z.string().optional() }),
+  policies: z.object({ surface: z.string().optional(), text: z.string().optional() }),
+  packages: z.object({ surface: z.string().optional(), text: z.string().optional() }),
+});
+
+const guardrailsSchema = z.object({
+  contrastMode: z.enum(["AA", "AAA"]),
+  tapTargetCheck: z.boolean(),
+  motionBudgetMeter: z.boolean(),
+  altTextRequired: z.boolean(),
+  layoutShiftGuard: z.boolean(),
+});
+
+const presetSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+});
+
+export const designConsoleSchema = z.object({
+  activePresetId: z.string(),
+  publishedPresetId: z.string(),
+  presets: z.array(presetSchema),
+  theme: themeTabSchema,
+  typography: typographyTabSchema,
+  layout: layoutTabSchema,
+  components: componentsTabSchema,
+  motion: motionTabSchema,
+  storeUx: storeUxTabSchema,
+  zones: zonesSchema,
+  guardrails: guardrailsSchema,
+});
+
+export type DesignConsoleConfig = z.infer<typeof designConsoleSchema>;
 
 export const DEFAULT_DESIGN_CONSOLE: DesignConsoleConfig = {
-  presets: {
-    activePreset: "Nimbus",
-    available: ["Cirrus", "Nimbus", "Zenith"],
-  },
+  activePresetId: "nimbus",
+  publishedPresetId: "nimbus",
+  presets: [
+    { id: "cirrus", name: "Cirrus" },
+    { id: "nimbus", name: "Nimbus" },
+    { id: "zenith", name: "Zenith" },
+    { id: "custom", name: "Custom" },
+  ],
   theme: {
-    primary: "#38bdf8",
-    secondary: "#60a5fa",
-    accent: "#22d3ee",
-    neutralBase: "#0f172a",
-    semanticSuccess: "#10b981",
-    semanticWarn: "#f59e0b",
-    semanticError: "#ef4444",
-    gradientHero: "linear-gradient(135deg, #38bdf8 0%, #60a5fa 100%)",
-    darkModeAuto: true,
-    manualThemeStyle: "pill",
-    contrastAutoFix: true,
-  },
-  style: {
-    radiusScale: 12,
-    borderThickness: 1,
-    glassmorphism: true,
-    cardFrameMode: true,
-    shadowIntensity: 3,
-    glowEnabled: true,
+    bg: "222 47% 11%",
+    surface: "220 20% 17%",
+    text: "210 40% 98%",
+    mutedText: "215 20% 70%",
+    primary: "199 89% 58%",
+    primaryForeground: "222 47% 11%",
+    secondary: "217 91% 60%",
+    accent: "187 92% 42%",
+    success: "158 64% 42%",
+    warning: "38 92% 50%",
+    error: "0 84% 60%",
+    gradientHero: "linear-gradient(135deg, hsl(199 89% 58%) 0%, hsl(217 91% 60%) 100%)",
   },
   typography: {
-    headingFont: "Inter",
-    bodyFont: "Inter",
-    monoFont: "JetBrains Mono",
-    typeScale: "standard",
+    fontSans: "Inter",
+    fontMono: "JetBrains Mono",
     headingWeight: 700,
-    bodyLineHeight: 1.6,
-    gradientHeaders: true,
+    baseFontSize: "16px",
+    lineHeight: 1.6,
+    headingGradient: true,
+    advanced: { hyphenation: false, localeAwareSpacing: true, rtlMode: false, priceScale: 1.05 },
   },
   layout: {
-    baseGrid: 8,
     containerWidth: "xl",
     sectionPadding: "normal",
-    ruleOfThirdsOverlay: true,
-    safeAreaOverlay: true,
-    rhythmChecker: true,
+    radiusMd: 12,
+    radiusLg: 18,
+    borderWidth: 1,
+    shadowStrength: 3,
+    advanced: { headerDensity: "balanced", footerLayout: "readable", tapTargetMin44: true },
+  },
+  components: {
+    buttonStyle: "gradient",
+    cardStyle: "elevated",
+    inputStyle: "outlined",
+    bestValueStyle: "ribbon",
+    limitedStyle: "badge",
+    trustBarProminence: "standard",
+    advanced: { hoverBehavior: "lift", iconBorderPairingAuto: true, bundleGroupingStyle: "stacked" },
   },
   motion: {
     speed: "190ms",
     easing: "subtle",
     reducedMotionRespect: true,
-    ctaMicroBounce: false,
-    bestValueShimmer: true,
+    reducedMotionForce: false,
     motionBudgetLimiter: true,
+    advanced: { ctaMicroBounce: false, shimmer: true, cardHoverFx: true },
   },
   storeUx: {
     headerLayout: "split",
     stickyHeader: true,
-    primaryButtonStyle: "gradient",
     stickyBuyCtaMobile: true,
-    trustBarDensity: "standard",
+    categorySwitchStyle: "pills",
+    salePriceMode: "badge",
     promoTemplate: "sale",
+    advanced: { searchSuggestionStyle: "subtle", breadcrumbsEmphasis: "normal", cartCtaLocation: "header" },
   },
-  preview: {
-    device: "desktop",
-    reducedMotion: false,
-    showThirds: true,
-    showSafeArea: true,
+  zones: {
+    header: {},
+    footer: {},
+    store: {},
+    policies: {},
+    packages: {},
   },
   guardrails: {
-    contrastAA: true,
+    contrastMode: "AA",
     tapTargetCheck: true,
-    busyUiWarnings: true,
+    motionBudgetMeter: true,
+    altTextRequired: true,
+    layoutShiftGuard: true,
   },
 };
 
 export function getDesignConsoleConfig(theme: unknown): DesignConsoleConfig {
   const value = (theme as Record<string, unknown> | null)?.designConsole;
-  if (!value || typeof value !== "object") return DEFAULT_DESIGN_CONSOLE;
-  return {
-    ...DEFAULT_DESIGN_CONSOLE,
-    ...(value as Partial<DesignConsoleConfig>),
-  };
+  const parsed = designConsoleSchema.safeParse(value);
+  return parsed.success ? parsed.data : DEFAULT_DESIGN_CONSOLE;
+}
+
+export function toThemeCssVariables(config: DesignConsoleConfig) {
+  const c = config;
+  return `:root{--bg:${c.theme.bg};--surface:${c.theme.surface};--fg:${c.theme.text};--muted-fg:${c.theme.mutedText};--primary:${c.theme.primary};--primary-foreground:${c.theme.primaryForeground};--secondary:${c.theme.secondary};--accent:${c.theme.accent};--success:${c.theme.success};--warning:${c.theme.warning};--error:${c.theme.error};--radius-md:${c.layout.radiusMd}px;--radius-lg:${c.layout.radiusLg}px;--border-w:${c.layout.borderWidth}px;--motion-fast:${c.motion.speed};--motion-base:${c.motion.speed};--motion-ease:${c.motion.easing === "overshoot" ? "cubic-bezier(0.16,1,0.3,1)" : c.motion.easing === "standard" ? "cubic-bezier(0.2,0.8,0.2,1)" : "cubic-bezier(0.3,0.7,0.2,1)"};--font-sans:${JSON.stringify(c.typography.fontSans)};--font-mono:${JSON.stringify(c.typography.fontMono)};--hero-gradient:${c.theme.gradientHero};}`;
+}
+
+export function getPublishedDesignConfig(theme: unknown) {
+  const parsed = getDesignConsoleConfig(theme);
+  return parsed;
+}
+
+export function getThemeCss(themeJson: unknown) {
+  const cfg = getPublishedDesignConfig(themeJson);
+  return toThemeCssVariables(cfg);
 }

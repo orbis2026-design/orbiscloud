@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { CodeEditor } from "@/components/code-editor";
 import { Button } from "@/components/ui/button";
 
@@ -20,6 +20,11 @@ export function AdminCodeEditorClient({
   const [content, setContent] = useState(initialContent);
   const [pending, start] = useTransition();
   const [saved, setSaved] = useState<string | null>(null);
+
+  useEffect(() => {
+    setContent(initialContent);
+    setSaved(null);
+  }, [filePath, initialContent]);
 
   const lineCount = useMemo(() => Math.max(1, content.split("\n").length), [content]);
   const charCount = useMemo(() => content.length, [content]);
