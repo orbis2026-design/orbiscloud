@@ -5,3 +5,4 @@
 - `pnpm typecheck` – run TypeScript no-emit check.
 - `pnpm test` – run unit tests.
 - `pnpm test:e2e` – run Playwright e2e tests.
+- `pnpm db:first-run` – first-run DB bootstrap (generate -> migrate deploy, fallback to db push, then seed).

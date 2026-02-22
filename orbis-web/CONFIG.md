@@ -13,3 +13,8 @@
 ## Orbis/Tebex
 
 See `.env.example` for required `ORBIS_*` and `TEBEX_*` variables.
+
+## Database bootstrap
+
+- `DATABASE_URL` is required for all Prisma operations.
+- On a fresh environment, run `pnpm db:first-run` to initialize schema and seed data.

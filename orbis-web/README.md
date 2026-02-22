@@ -38,13 +38,11 @@ Paste that into `NEXTAUTH_SECRET`.
 
 Ensure `DATABASE_URL` matches your Postgres settings.
 
-### 4) Install deps, migrate, seed
+### 4) Install deps + first-run database setup
 
 ```bash
 pnpm install
-pnpm prisma:generate
-pnpm prisma:deploy
-pnpm db:seed
+pnpm db:first-run
 ```
 
 ### 5) Run dev server
@@ -54,12 +52,14 @@ pnpm dev
 ```
 
 Visit:
+
 - Home: http://localhost:3000
 - Login: http://localhost:3000/login
 - Studio: http://localhost:3000/studio
 - Admin: http://localhost:3000/admin
 
 Seeded admin:
+
 - Email: `admin@orbis.local`
 - Password: `adminadmin`
 
@@ -139,6 +139,7 @@ pnpm test:e2e
 ## Milestone plan (execution order)
 
 ### Milestone 1 (active)
+
 - [x] Next.js 15 + TS strict + Tailwind baseline
 - [x] Auth.js credentials login + RBAC (`USER | EDITOR | ADMIN`)
 - [x] Studio and Admin route protection baseline
@@ -148,28 +149,32 @@ pnpm test:e2e
 - [x] Add dedicated Studio UI for linked-account lookup and receiver selection
 
 ### Milestone 2
+
 - [x] Visual block builder (drag/reorder + typed field editors)
 - [x] Split preview pane / iframe live preview
 - [x] Revision browser + rollback flow
 
 ### Milestone 3
+
 - [x] Public renderer improvements + metadata controls + sitemap enhancements
 - [x] Better cache strategy for settings/pages
 - [x] Site search UX iteration
 
 ### Milestone 4
+
 - [x] Tebex catalog sync + safe webhook ingest (verification/idempotency)
   - Includes `/api/tebex/webhook` signature+idempotency ingest and `/admin/catalog` sync action.
 - [x] Admin transaction and fulfillment operations UI
   - Baseline Tebex event viewer available at `/admin/transactions` with status filters + drill-down event detail pages.
 
 ### Milestone 5
+
 - [x] Media pipeline: local dev + S3/R2 production
 - [x] Asset browser integration in Studio blocks
 
 ### Milestone 6
-- [ ] Forums decision: Discourse integration path (recommended) and SSO bridge
 
+- [ ] Forums decision: Discourse integration path (recommended) and SSO bridge
 
 ## Milestone 5 implementation notes
 

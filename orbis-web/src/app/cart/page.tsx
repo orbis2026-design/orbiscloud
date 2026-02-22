@@ -9,7 +9,7 @@ import { SmartLink } from "@/components/smart-link";
 
 export default async function CartPage() {
   const store = await getStoreSettings();
-  const cart = readCart();
+  const cart = await readCart();
 
   const lines = await Promise.all(
     cart.map(async (it) => {
@@ -39,7 +39,10 @@ export default async function CartPage() {
           ) : (
             <div className="space-y-3">
               {lines.map(({ it, p }) => (
-                <div key={it.key} className="flex items-center justify-between rounded-xl border border-white/10 bg-black/20 px-4 py-3">
+                <div
+                  key={it.key}
+                  className="flex items-center justify-between rounded-xl border border-white/10 bg-black/20 px-4 py-3"
+                >
                   <div>
                     <div className="text-sm font-semibold">{p?.title ?? it.key}</div>
                     <div className="text-xs text-white/55">Qty: {it.qty}</div>
@@ -54,7 +57,9 @@ export default async function CartPage() {
 
           <div className="flex items-center justify-between border-t border-white/10 pt-4">
             <div className="text-sm text-white/60">Subtotal</div>
-            <div className="text-base font-semibold">{formatOrbs(subtotal, store.currencySymbol)}</div>
+            <div className="text-base font-semibold">
+              {formatOrbs(subtotal, store.currencySymbol)}
+            </div>
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -70,8 +75,8 @@ export default async function CartPage() {
           </div>
 
           <div className="text-xs text-white/45">
-            Checkout becomes Tebex-backed in Milestone 4 with: receiver confirmation, webhook verification, idempotency,
-            and a transaction admin view.
+            Checkout becomes Tebex-backed in Milestone 4 with: receiver confirmation, webhook
+            verification, idempotency, and a transaction admin view.
           </div>
         </CardContent>
       </Card>

@@ -14,7 +14,7 @@ export async function addToCartAction(input: z.infer<typeof schema>) {
   const parsed = schema.safeParse(input);
   if (!parsed.success) throw new Error("Invalid addToCart input");
 
-  addToCart(parsed.data.key, parsed.data.qty);
+  await addToCart(parsed.data.key, parsed.data.qty);
 
   // Event logging (for ROI/ops). Keep it small and anonymous-safe.
   const session = await auth();
