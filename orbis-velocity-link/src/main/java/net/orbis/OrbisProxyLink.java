@@ -1836,7 +1836,6 @@ public final class OrbisProxyLink {
         p = p.replace("{proxy}", "proxy");
         return p;
     }
-    }
 
     // =========================
     // SIGNATURE v2
@@ -1908,7 +1907,7 @@ public final class OrbisProxyLink {
         }
     }
 
-private static String escapeJson(String s) {
+    private static String escapeJson(String s) {
         return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 }
