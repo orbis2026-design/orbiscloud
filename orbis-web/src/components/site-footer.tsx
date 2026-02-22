@@ -14,16 +14,19 @@ export async function SiteFooter() {
             <span className="text-white/55">Currency: {store.currencyName}</span>
           </div>
           <div className="flex gap-4 text-sm text-white/60">
-            <a href="/docs">Docs</a>
             <a href="/support">Support</a>
-            <a href="/legal">Terms</a>
+            <a href="/policies">Policies</a>
+            <a href="/terms">Terms</a>
             <a href="/privacy">Privacy</a>
+            <a href="/refunds">Refunds</a>
           </div>
         </div>
 
         <p className="mt-6 text-xs text-white/45">
-          Payments and fulfillment are handled by Tebex (in Milestone 4). Delivery can take a few minutes depending on
-          queue load.
+          Secure checkout and fulfillment are handled by Tebex. Typical delivery is near-instant but may take a few minutes during queue load.
+        </p>
+        <p className="mt-2 text-xs text-white/45">
+          Not affiliated with Mojang/Microsoft.
         </p>
       </div>
     </footer>
