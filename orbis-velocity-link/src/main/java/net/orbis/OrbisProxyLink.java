@@ -1118,9 +1118,9 @@ public final class OrbisProxyLink {
                         : CompletableFuture.completedFuture(null);
 
                 leaderFuture.whenComplete((leaderUuid, ex) -> {
+                    final UUID resolvedLeaderUuid = (ex == null) ? leaderUuid : null;
                     proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                         if (proxy.getPlayer(self).isEmpty()) return;
-                        if (ex != null) leaderUuid = null;
 
                         socialPartyInvitesAsync(self).whenComplete((invObj, ex2) -> {
                             proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
@@ -1139,9 +1139,9 @@ public final class OrbisProxyLink {
                                     String pid = jsonStr(o, "party_id", "");
                                     String l = jsonStr(o, "leader_uuid", "");
                                     if (pid.isBlank()) continue;
-                                    if (leaderUuid == null) { partyId = pid; break; }
+                                    if (resolvedLeaderUuid == null) { partyId = pid; break; }
                                     try {
-                                        if (UUID.fromString(l).equals(leaderUuid)) { partyId = pid; break; }
+                                        if (UUID.fromString(l).equals(resolvedLeaderUuid)) { partyId = pid; break; }
                                     } catch (Exception ignored) {}
                                 }
 
@@ -1836,7 +1836,6 @@ public final class OrbisProxyLink {
         p = p.replace("{proxy}", "proxy");
         return p;
     }
-    }
 
     // =========================
     // SIGNATURE v2
@@ -1908,7 +1907,7 @@ public final class OrbisProxyLink {
         }
     }
 
-private static String escapeJson(String s) {
+    private static String escapeJson(String s) {
         return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 }
