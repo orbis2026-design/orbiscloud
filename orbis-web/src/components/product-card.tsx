@@ -37,12 +37,31 @@ export function ProductCard({
     return key ? RANKS[key] : null;
   }, [product.title]);
 
+  const cardStyle = rankStyle
+    ? {
+        borderColor: `${rankStyle.from}88`,
+        background: `linear-gradient(155deg, ${rankStyle.from}2f 0%, ${rankStyle.to}1f 100%)`,
+      }
+    : undefined;
+
   return (
     <Card
-      className={featured ? "border-white/20 bg-white/[0.05]" : ""}
-      style={rankStyle ? { borderColor: `${rankStyle.from}66` } : undefined}
+      className={featured ? "border-white/20 bg-white/[0.05]" : "cursor-pointer"}
+      style={cardStyle}
+      role="button"
+      tabIndex={0}
+      onClick={() => setShowDetails((v) => !v)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          setShowDetails((v) => !v);
+        }
+      }}
     >
       <CardContent className="flex h-full flex-col">
+        <div className="mb-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-[11px] uppercase tracking-wide text-white/55">
+          Image / Icon / Banner / Logo / Product placeholder
+        </div>
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="text-lg font-semibold">{product.title}</div>
@@ -64,13 +83,13 @@ export function ProductCard({
         <div className="mt-4 flex flex-wrap gap-2">
           <Button
             size="sm"
-            onClick={() => start(async () => addToCartAction({ key: product.key, qty: 1 }))}
+            onClick={(e) => {
+              e.stopPropagation();
+              start(async () => addToCartAction({ key: product.key, qty: 1 }));
+            }}
             disabled={pending}
           >
             {pending ? "Adding…" : "Buy"}
-          </Button>
-          <Button size="sm" variant="subtle" onClick={() => setShowDetails((v) => !v)}>
-            {showDetails ? "Hide details" : "See all details"}
           </Button>
         </div>
 

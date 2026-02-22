@@ -24,6 +24,9 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     <html lang="en" suppressHydrationWarning>
       <body style={{ fontFamily: theme.fontSans, fontSize: theme.baseFontSize }}>
         <Providers>
+          <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-white focus:px-3 focus:py-2 focus:text-slate-900">
+            Skip to main content
+          </a>
           <div className="min-h-screen">
             <div className="fixed inset-0 -z-10">
               <div
@@ -35,7 +38,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             </div>
 
             <SiteHeader />
-            <main className="container py-10">{children}</main>
+            <main id="main-content" className="container py-10">{children}</main>
             <SiteFooter />
           </div>
         </Providers>
