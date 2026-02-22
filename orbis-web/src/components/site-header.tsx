@@ -11,6 +11,7 @@ const tabs = [
   { href: "/store?c=crates", label: "Crates" },
   { href: "/battle-pass", label: "Battle Pass" },
   { href: "/store?c=orbs", label: "Orbs" },
+  { href: "/search", label: "Search" },
 ];
 
 export async function SiteHeader() {

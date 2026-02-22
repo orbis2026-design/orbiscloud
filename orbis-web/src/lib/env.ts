@@ -8,6 +8,14 @@ const serverSchema = z.object({
   REDIS_URL: z.string().optional(),
   TEBEX_WEBSTORE_TOKEN: z.string().optional(),
   TEBEX_WEBHOOK_SECRET: z.string().optional(),
+  ORBIS_CLOUD_BASE_URL: z.string().url().optional(),
+  ORBIS_STOREFRONT_KEY_ID: z.string().min(1).optional(),
+  ORBIS_STOREFRONT_SECRET: z.string().min(16).optional(),
+  MEDIA_STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
+  MEDIA_S3_BUCKET: z.string().min(1).optional(),
+  MEDIA_S3_REGION: z.string().min(1).optional(),
+  MEDIA_S3_ENDPOINT: z.string().url().optional(),
+  MEDIA_S3_PUBLIC_BASE_URL: z.string().url().optional(),
 });
 
 export type ServerEnv = z.infer<typeof serverSchema>;

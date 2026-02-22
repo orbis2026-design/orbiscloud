@@ -1,0 +1,10 @@
+# Dependency directories
+node_modules/
+
+# Build artifacts
+.dist/
+dist/
+
+# OS/editor files
+.DS_Store
+*.swp
