@@ -34,6 +34,32 @@ When publishing Studio pages:
 - scanner checks block text against the phrase list
 - `block` mode prevents publish on matches; `warn` mode reports matches in-editor
 
+## Design Console (Admin)
+
+Use `/admin/design-console` for admin-controlled visual/UX settings without code editing.
+
+Stored at:
+
+- `site_settings.theme.designConsole`
+
+Groups:
+
+- Theme
+- Style
+- Typography
+- Layout
+- Motion
+- Store UX
+- Presets / Preview / Guardrails
+
+## Admin Code Editor
+
+`/admin/code` is available in parallel with Design Console for admin-only source edits.
+
+## Studio media upload
+
+Studio media uploader accepts one primary file (`file`) plus optional multi-file batch (`files`).
+
 ## Database bootstrap
 
 - `DATABASE_URL` is required for all Prisma operations.
