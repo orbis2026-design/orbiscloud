@@ -35,12 +35,12 @@ export function AccountLinkedChip() {
   if (status !== "authenticated") return null;
 
   return (
-    <div className="hidden xl:flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-2 py-1.5 text-xs text-white/80">
+    <div className="hidden xl:flex h-9 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-2 text-xs text-white/80">
       {active ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={headUrl(active.uuid)} alt={active.ign} className="h-6 w-6 rounded-md border border-white/10" />
+        <img src={headUrl(active.uuid)} alt={active.ign} className="h-5 w-5 rounded-md border border-white/10" />
       ) : (
-        <div className="h-6 w-6 rounded-md border border-white/10 bg-white/10" />
+        <div className="h-5 w-5 rounded-md border border-white/10 bg-white/10" />
       )}
       <div className="leading-tight">
         <div className="text-white/90">@{discord}</div>

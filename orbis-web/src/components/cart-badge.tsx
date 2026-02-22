@@ -8,7 +8,7 @@ export async function CartBadge() {
   return (
     <SmartLink
       href="/cart"
-      className="relative rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/80 hover:bg-white/10"
+      className="relative inline-flex h-9 items-center rounded-xl border border-white/10 bg-white/5 px-3 text-sm text-white/80 hover:bg-white/10"
     >
       Cart
       {count > 0 ? (

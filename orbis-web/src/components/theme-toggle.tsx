@@ -42,7 +42,7 @@ export function ThemeToggle() {
     <button
       type="button"
       onClick={cycleTheme}
-      className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/80 hover:bg-white/10"
+      className="h-9 rounded-xl border border-white/10 bg-white/5 px-3 text-sm text-white/80 hover:bg-white/10"
       aria-label={`Theme: ${labels[mode]}. Click to switch theme mode.`}
       title={`Theme: ${labels[mode]}`}
     >

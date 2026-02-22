@@ -13,6 +13,8 @@ export type ThemeSettings = {
 export type StoreSettings = {
   currencyName: string;
   currencySymbol: string;
+  currencyCode?: string;
+  currencyOptions?: Array<{ code: string; symbol: string; label: string }>;
   featuredKeys?: string[];
 };
 
@@ -94,8 +96,12 @@ export async function getThemeSettings(): Promise<ThemeSettings> {
 export async function getStoreSettings(): Promise<StoreSettings> {
   const s = await getSiteSettings();
   return {
-    currencyName: String((s.store as any).currencyName ?? "Orbs"),
-    currencySymbol: String((s.store as any).currencySymbol ?? "✦"),
+    currencyName: String((s.store as any).currencyName ?? "USD"),
+    currencySymbol: String((s.store as any).currencySymbol ?? "$"),
+    currencyCode: String((s.store as any).currencyCode ?? "USD"),
+    currencyOptions: Array.isArray((s.store as any).currencyOptions)
+      ? (s.store as any).currencyOptions
+      : [{ code: "USD", symbol: "$", label: "USD" }],
     featuredKeys: Array.isArray((s.store as any).featuredKeys)
       ? (s.store as any).featuredKeys
       : undefined,

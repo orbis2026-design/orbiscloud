@@ -19,6 +19,15 @@ const rarityBadge: Record<string, string> = {
   legend: "border-amber-400/20 bg-amber-400/10 text-amber-100",
 };
 
+const rarityGradient: Record<string, { from: string; to: string }> = {
+  common: { from: "#64748b", to: "#94a3b8" },
+  uncommon: { from: "#10b981", to: "#34d399" },
+  rare: { from: "#38bdf8", to: "#6366f1" },
+  epic: { from: "#8b5cf6", to: "#c084fc" },
+  mythic: { from: "#ec4899", to: "#fb7185" },
+  legend: { from: "#f59e0b", to: "#f97316" },
+};
+
 export function ProductCard({
   product,
   currencySymbol,
@@ -37,12 +46,12 @@ export function ProductCard({
     return key ? RANKS[key] : null;
   }, [product.title]);
 
-  const cardStyle = rankStyle
-    ? {
-        borderColor: `${rankStyle.from}88`,
-        background: `linear-gradient(155deg, ${rankStyle.from}2f 0%, ${rankStyle.to}1f 100%)`,
-      }
-    : undefined;
+  const baseGradient = rankStyle ?? rarityGradient[product.rarity] ?? rarityGradient.rare;
+  const cardStyle = {
+    borderColor: `${baseGradient.from}aa`,
+    background: `linear-gradient(155deg, ${baseGradient.from}66 0%, ${baseGradient.to}42 100%)`,
+    boxShadow: `inset 0 0 0 1px ${baseGradient.to}22`,
+  };
 
   return (
     <Card

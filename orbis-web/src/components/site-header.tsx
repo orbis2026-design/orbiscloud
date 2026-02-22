@@ -7,28 +7,29 @@ import { getThemeSettings } from "@/lib/settings";
 import { ServerIpBadge } from "@/components/server-ip-badge";
 import { AccountLinkedChip } from "@/components/account-linked-chip";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { CurrencySwitcher } from "@/components/currency-switcher";
+import { getStoreSettings } from "@/lib/settings";
 
 const tabs = [
   { href: "/store/category/ranks", label: "Ranks" },
   { href: "/store/category/crates", label: "Crates" },
   { href: "/store/category/passes", label: "Battle Pass" },
   { href: "/store/category/orbs", label: "Orbs" },
-  { href: "/support", label: "Support" },
-  { href: "/policies", label: "Policies" },
 ];
 
 export async function SiteHeader() {
   const session = await auth();
   const role = session?.user?.role ?? "USER";
   const theme = await getThemeSettings();
+  const store = await getStoreSettings();
   const serverIp = process.env.NEXT_PUBLIC_SERVER_IP?.trim() || "play.orbis.net";
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-slate-950/70 backdrop-blur">
       <div className="container flex h-14 items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <SmartLink href="/" className="min-w-44 overflow-visible py-1 font-semibold tracking-tight">
-            <GradientText text={theme.brandName} className="text-lg leading-none" />
+          <SmartLink href="/" className="flex h-9 min-w-64 items-center overflow-visible font-semibold tracking-tight">
+            <GradientText text={theme.brandName} className="w-full truncate text-lg leading-none" />
           </SmartLink>
           <ServerIpBadge ip={serverIp} />
         </div>
@@ -46,6 +47,7 @@ export async function SiteHeader() {
         </nav>
 
         <div className="flex items-center gap-2">
+          <CurrencySwitcher options={store.currencyOptions ?? [{ code: "USD", symbol: "$", label: "USD" }]} fallbackCode={store.currencyCode ?? "USD"} />
           <ThemeToggle />
           <AccountLinkedChip />
           {session?.user && (role === "EDITOR" || role === "ADMIN") ? (
