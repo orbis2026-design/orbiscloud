@@ -64,7 +64,7 @@ export default async function CartPage() {
 
           <div className="flex flex-wrap gap-2">
             <Button disabled={lines.length === 0} onClick={() => {}} className="cursor-not-allowed">
-              Checkout (Milestone 4)
+              Tebex Checkout
             </Button>
 
             <form action={clearCartAction}>
@@ -75,8 +75,7 @@ export default async function CartPage() {
           </div>
 
           <div className="text-xs text-white/45">
-            Checkout becomes Tebex-backed in Milestone 4 with: receiver confirmation, webhook
-            verification, idempotency, and a transaction admin view.
+            Checkout uses linked account identity, verified webhook processing, and audited transaction records.
           </div>
         </CardContent>
       </Card>

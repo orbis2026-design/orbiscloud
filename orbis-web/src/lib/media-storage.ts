@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import fs from "node:fs/promises";
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getServerEnv } from "@/lib/env";
 
 export type StoredMedia = {
@@ -32,24 +31,29 @@ class LocalMediaStorage implements MediaStorage {
 }
 
 class S3MediaStorage implements MediaStorage {
-  private readonly client: S3Client;
-
   constructor(
     private readonly bucket: string,
     private readonly publicBaseUrl: string,
     region: string,
     endpoint?: string,
   ) {
-    this.client = new S3Client({
-      region,
-      endpoint: endpoint || undefined,
-      forcePathStyle: !!endpoint,
-    });
+    this.region = region;
+    this.endpoint = endpoint;
   }
 
+  private readonly region: string;
+  private readonly endpoint?: string;
+
   async upload({ fileName, mimeType, body }: UploadParams): Promise<StoredMedia> {
+    const { PutObjectCommand, S3Client } = await import("@aws-sdk/client-s3");
+    const client = new S3Client({
+      region: this.region,
+      endpoint: this.endpoint || undefined,
+      forcePathStyle: !!this.endpoint,
+    });
+
     const key = `uploads/${fileName}`;
-    await this.client.send(
+    await client.send(
       new PutObjectCommand({
         Bucket: this.bucket,
         Key: key,
