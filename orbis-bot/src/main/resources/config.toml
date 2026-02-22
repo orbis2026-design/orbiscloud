@@ -48,6 +48,11 @@ action_ack_path = "/actions/ack"
 # Maintenance: if Orbis Cloud marks a server as maintenance=true, only players with this Velocity permission can join.
 maintenance_bypass_permission = "orbis.maintenance.bypass"
 
+
+# Link QoL: if set (non-empty), /link will auto-send already linked players (and freshly linked players)
+# to this Velocity server id. Set to "" to disable auto-send behavior.
+link_autosend_server = "survival"
+
 # Link QoL: if set (non-empty) and LuckPerms is installed on Velocity, grant this group when link completes.
 # Set to "" to disable.
 link_grant_group = "memberplus"

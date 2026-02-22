@@ -52,6 +52,41 @@ shadowJar {
     exclude 'META-INF/**'
 }
 
+
+tasks.withType(ProcessResources).configureEach {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+
+tasks.register('forbidLegacySchedulers') {
+    group = 'verification'
+    description = 'Fails build when legacy scheduler APIs are used in source.'
+    doLast {
+        def forbidden = [
+                'Bukkit.getScheduler(',
+                '.runTask(',
+                '.runTaskAsynchronously(',
+                '.runTaskLater(',
+                '.runTaskTimer('
+        ]
+        def offenders = []
+        fileTree('src/main/java').matching { include '**/*.java' }.files.each { f ->
+            def text = f.getText('UTF-8')
+            forbidden.each { token ->
+                if (text.contains(token)) {
+                    offenders << "${f}: ${token}"
+                }
+            }
+        }
+        if (!offenders.isEmpty()) {
+            throw new GradleException('Legacy scheduler API usage detected:\n' + offenders.join('\n'))
+        }
+    }
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('forbidLegacySchedulers')
+}
+
 tasks.build {
     dependsOn tasks.shadowJar
 }
