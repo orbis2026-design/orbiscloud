@@ -27,7 +27,7 @@ export default async function StudioLayout({ children }: { children: ReactNode }
     { href: "/studio/pages", label: "Pages" },
     { href: "/studio/media", label: "Media" },
     { href: "/studio/receivers", label: "Receivers" },
-    { href: "/admin", label: "Admin" },
+    ...(role === "ADMIN" ? [{ href: "/admin", label: "Admin" }] : []),
   ];
 
   return (

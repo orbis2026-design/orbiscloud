@@ -16,6 +16,7 @@ const tabs = [
 
 export async function SiteHeader() {
   const session = await auth();
+  const role = session?.user?.role ?? "USER";
   const theme = await getThemeSettings();
 
   return (
@@ -41,7 +42,7 @@ export async function SiteHeader() {
         </nav>
 
         <div className="flex items-center gap-2">
-          {session?.user ? (
+          {session?.user && (role === "EDITOR" || role === "ADMIN") ? (
             <SmartLink
               href="/studio"
               className="hidden sm:inline-flex rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/80 hover:bg-white/10"

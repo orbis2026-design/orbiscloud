@@ -13,15 +13,39 @@ const Ctx = createContext<RouteLoaderCtx | null>(null);
 
 export function RouteLoaderProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(false);
+  const [armedAt, setArmedAt] = useState<number | null>(null);
   const pathname = usePathname();
 
-  // When the route actually changes, drop the overlay.
+  // When the route changes, hide shortly after so transitions feel smooth.
   useEffect(() => {
-    setLoading(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathname]);
+    if (!loading) return;
+    const t = window.setTimeout(() => {
+      setArmedAt(null);
+      setLoading(false);
+    }, 220);
+    return () => window.clearTimeout(t);
+  }, [pathname, loading]);
 
-  const value = useMemo(() => ({ loading, setLoading }), [loading]);
+  // Failsafe: never leave overlay stuck if pathname doesn't change.
+  useEffect(() => {
+    if (!loading) return;
+    const t = window.setTimeout(() => {
+      setArmedAt(null);
+      setLoading(false);
+    }, 1200);
+    return () => window.clearTimeout(t);
+  }, [loading]);
+
+  const value = useMemo(
+    () => ({
+      loading,
+      setLoading: (v: boolean) => {
+        setLoading(v);
+        setArmedAt(v ? Date.now() : null);
+      },
+    }),
+    [loading],
+  );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
@@ -33,7 +57,18 @@ export function useRouteLoader() {
 
 export function RouteLoaderOverlay() {
   const { loading } = useRouteLoader();
-  if (!loading) return null;
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    if (!loading) {
+      setVisible(false);
+      return;
+    }
+
+    const t = window.setTimeout(() => setVisible(true), 120);
+    return () => window.clearTimeout(t);
+  }, [loading]);
+  if (!visible || !loading) return null;
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/80 backdrop-blur-sm">

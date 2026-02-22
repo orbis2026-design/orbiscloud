@@ -4,8 +4,12 @@ import { ProductCard } from "@/components/product-card";
 import { CategoryCard } from "@/components/category-card";
 import { Card, CardContent } from "@/components/ui/card";
 import { SmartLink } from "@/components/smart-link";
+import { auth } from "@/auth";
 
 export default async function HomePage() {
+  const session = await auth();
+  const role = session?.user?.role ?? "USER";
+  const canAccessStudio = role === "EDITOR" || role === "ADMIN";
   const store = await getStoreSettings();
   const ranks = await listActiveProductsByCategory("ranks");
   const crates = await listActiveProductsByCategory("crates");
@@ -19,7 +23,7 @@ export default async function HomePage() {
     { title: "Crates", description: "Cosmetics and limited drops.", href: "/store?c=crates" },
     { title: "Battle Pass", description: "Premium monthly pass.", href: "/battle-pass" },
     { title: "Orbs", description: "Network currency packs.", href: "/store?c=orbs" },
-    { title: "Studio", description: "In-browser editing and media.", href: "/studio" },
+    ...(canAccessStudio ? [{ title: "Studio", description: "In-browser editing and media.", href: "/studio" }] : []),
     { title: "Support", description: "FAQ, tickets, and help.", href: "/support" },
   ];
 
