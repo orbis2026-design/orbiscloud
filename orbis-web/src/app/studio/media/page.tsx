@@ -20,7 +20,7 @@ export default async function StudioMedia() {
     <div className="space-y-6">
       <div>
         <div className="text-2xl font-semibold">Media</div>
-        <div className="mt-1 text-sm text-white/60">Uploads are stored under /public/uploads in this scaffold.</div>
+        <div className="mt-1 text-sm text-white/60">Supports local filesystem uploads and S3/R2 object storage via environment config.</div>
       </div>
 
       <Card>

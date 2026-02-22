@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireRole } from "@/lib/session";
 import { auditLog } from "@/lib/audit";
+import { revalidateTag } from "next/cache";
 
 const jsonSchema = z.object({
   themeJson: z.string().min(2),
@@ -27,6 +28,8 @@ export async function updateSettingsAction(input: z.infer<typeof jsonSchema>) {
     update: { theme, store, updatedById: session.user!.id },
     create: { id: 1, theme, store, updatedById: session.user!.id },
   });
+
+  revalidateTag("settings");
 
   await auditLog({
     actorUserId: session.user!.id,

@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { unstable_cache } from "next/cache";
 import { prisma } from "@/lib/db";
 import { BlocksRenderer } from "@/components/blocks/renderer";
 import { BlocksSchema } from "@/lib/blocks";
@@ -7,10 +8,17 @@ import { Card, CardContent } from "@/components/ui/card";
 export default async function CmsPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
 
-  const page = await prisma.page.findUnique({
-    where: { slug },
-    select: { title: true, status: true, publishedBlocks: true },
-  });
+  const fetchPage = unstable_cache(
+    async () =>
+      prisma.page.findUnique({
+        where: { slug },
+        select: { title: true, status: true, publishedBlocks: true },
+      }),
+    ["published-page", slug],
+    { revalidate: 60, tags: ["pages"] },
+  );
+
+  const page = await fetchPage();
 
   if (!page || page.status !== "PUBLISHED") return notFound();
 

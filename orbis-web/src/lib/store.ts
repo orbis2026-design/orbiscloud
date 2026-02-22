@@ -1,3 +1,4 @@
+import { unstable_cache } from "next/cache";
 import { prisma } from "@/lib/db";
 
 export type ProductRow = {
@@ -12,36 +13,46 @@ export type ProductRow = {
   active: boolean;
 };
 
-export async function listActiveProductsByCategory(category: string): Promise<ProductRow[]> {
-  const rows = await prisma.product.findMany({
-    where: { category, active: true },
-    orderBy: { orbsPrice: "asc" },
-  });
-  return rows.map((r) => ({
-    id: r.id,
-    key: r.key,
-    category: r.category,
-    title: r.title,
-    blurb: r.blurb,
-    lore: Array.isArray(r.lore) ? (r.lore as any as string[]) : [],
-    rarity: r.rarity,
-    orbsPrice: r.orbsPrice,
-    active: r.active,
-  }));
-}
-
-export async function getProductByKey(key: string): Promise<ProductRow | null> {
-  const r = await prisma.product.findUnique({ where: { key } });
-  if (!r || !r.active) return null;
+function normalize(r: any): ProductRow {
   return {
     id: r.id,
     key: r.key,
     category: r.category,
     title: r.title,
     blurb: r.blurb,
-    lore: Array.isArray(r.lore) ? (r.lore as any as string[]) : [],
+    lore: Array.isArray(r.lore) ? (r.lore as string[]) : [],
     rarity: r.rarity,
     orbsPrice: r.orbsPrice,
     active: r.active,
   };
+}
+
+export async function listActiveProductsByCategory(category: string): Promise<ProductRow[]> {
+  const fetchCategory = unstable_cache(
+    async () => {
+      const rows = await prisma.product.findMany({
+        where: { category, active: true },
+        orderBy: { orbsPrice: "asc" },
+      });
+      return rows.map(normalize);
+    },
+    ["products-by-category", category],
+    { revalidate: 60, tags: ["products"] },
+  );
+
+  return fetchCategory();
+}
+
+export async function getProductByKey(key: string): Promise<ProductRow | null> {
+  const fetchByKey = unstable_cache(
+    async () => {
+      const r = await prisma.product.findUnique({ where: { key } });
+      if (!r || !r.active) return null;
+      return normalize(r);
+    },
+    ["product-by-key", key],
+    { revalidate: 60, tags: ["products"] },
+  );
+
+  return fetchByKey();
 }
