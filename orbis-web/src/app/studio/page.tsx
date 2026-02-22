@@ -12,7 +12,7 @@ export default async function StudioHome() {
     <div className="space-y-6">
       <div>
         <div className="text-2xl font-semibold">Studio</div>
-        <div className="mt-1 text-sm text-white/60">In-browser editing, drafts, and publishing.</div>
+        <div className="mt-1 text-sm text-white/60">Edit storefront pages directly: home, store, battle pass, legal, support.</div>
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -44,7 +44,7 @@ export default async function StudioHome() {
           <CardContent>
             <div className="text-sm text-white/60">Next steps</div>
             <div className="mt-1 text-sm text-white/70">
-              Milestone 2 replaces the JSON editor with a block builder UI.
+              Use per-page editors for commerce content. No blog/news workflow required.
             </div>
             <div className="mt-3">
               <SmartLink href="/admin/settings" className="text-sm underline decoration-white/20">

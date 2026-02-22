@@ -43,6 +43,16 @@ export async function listActiveProductsByCategory(category: string): Promise<Pr
   return fetchCategory();
 }
 
+export async function listActiveCategories(): Promise<string[]> {
+  const rows = await prisma.product.findMany({
+    where: { active: true },
+    select: { category: true },
+    distinct: ["category"],
+    orderBy: { category: "asc" },
+  });
+  return rows.map((r) => r.category);
+}
+
 export async function getProductByKey(key: string): Promise<ProductRow | null> {
   const fetchByKey = unstable_cache(
     async () => {
