@@ -1,5 +1,4 @@
 import { unstable_cache } from "next/cache";
-import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 
 export type ThemeSettings = {
@@ -16,34 +15,10 @@ export type StoreSettings = {
   featuredKeys?: string[];
 };
 
-function isMissingSiteSettingsTableError(error: unknown): boolean {
-  return (
-    error instanceof Prisma.PrismaClientKnownRequestError &&
-    error.code === "P2021" &&
-    String(error.meta?.table ?? "").includes("site_settings")
-  );
-}
-
-const FALLBACK_SITE_SETTINGS = {
-  id: 1,
-  theme: {},
-  store: {},
-  updatedAt: new Date(0),
-  updatedById: null,
-} as const;
-
 const getSiteSettingsCached = unstable_cache(
   async () => {
-    try {
-      const row = await prisma.siteSettings.findUnique({ where: { id: 1 } });
-      return row ?? (await prisma.siteSettings.create({ data: { id: 1, theme: {}, store: {} } }));
-    } catch (error) {
-      if (isMissingSiteSettingsTableError(error)) {
-        console.warn("[settings] site_settings table is missing; returning safe defaults. Run `pnpm prisma:deploy`.");
-        return FALLBACK_SITE_SETTINGS;
-      }
-      throw error;
-    }
+    const row = await prisma.siteSettings.findUnique({ where: { id: 1 } });
+    return row ?? (await prisma.siteSettings.create({ data: { id: 1, theme: {}, store: {} } }));
   },
   ["site-settings"],
   { revalidate: 60, tags: ["settings"] },
