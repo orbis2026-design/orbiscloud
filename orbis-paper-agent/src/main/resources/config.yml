@@ -12,7 +12,7 @@
 #   ORBIS_KEY_ID
 
 serverName: survival
-botBaseUrl: "http://127.0.0.1:8765"
+botBaseUrl: "https://127.0.0.1:8765"
 sharedSecret: "CHANGE_ME_TO_MATCH_BOT"
 keyId: "agent-survival"  # must exist in ORBIS_KEYRING_JSON in Orbis Cloud
 

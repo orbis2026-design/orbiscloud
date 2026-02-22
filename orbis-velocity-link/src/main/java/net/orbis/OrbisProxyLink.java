@@ -299,7 +299,7 @@ public final class OrbisProxyLink {
 
             Toml toml = new Toml().read(configFile);
 
-            botBaseUrl = toml.getString("bot_base_url", "http://127.0.0.1:8765");
+            botBaseUrl = forceHttpsBaseUrl(toml.getString("bot_base_url", "https://127.0.0.1:8765"));
             sharedSecret = toml.getString("shared_secret", "CHANGE_THIS_TO_MATCH_BOT");
 
             keyId = toml.getString("key_id", "proxy");
@@ -1892,6 +1892,14 @@ public final class OrbisProxyLink {
     }
 
     
+    private static String forceHttpsBaseUrl(String input) {
+        if (input == null || input.isBlank()) return "https://127.0.0.1:8765";
+        if (input.regionMatches(true, 0, "http://", 0, 7)) {
+            return "https://" + input.substring(7);
+        }
+        return input;
+    }
+
     private static String escapePath(String s) {
         try {
             return java.net.URLEncoder.encode(s == null ? "" : s, StandardCharsets.UTF_8);
