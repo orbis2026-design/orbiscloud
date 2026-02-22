@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { ensureSiteSettingsRow } from "@/lib/settings";
 import { requireRole } from "@/lib/session";
 import { auditLog } from "@/lib/audit";
 import { revalidateTag } from "next/cache";
@@ -22,6 +23,8 @@ export async function updateSettingsAction(input: z.infer<typeof jsonSchema>) {
 
   const theme = parseJson(parsed.data.themeJson);
   const store = parseJson(parsed.data.storeJson);
+
+  await ensureSiteSettingsRow();
 
   await prisma.siteSettings.upsert({
     where: { id: 1 },
