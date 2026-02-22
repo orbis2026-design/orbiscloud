@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import type { Prisma } from "@prisma/client";
 
 export async function auditLog(input: {
   actorUserId?: string | null;
@@ -17,7 +18,7 @@ export async function auditLog(input: {
       action: input.action,
       targetType: input.targetType,
       targetId: input.targetId ?? null,
-      metadata: input.metadata ?? {},
+      metadata: (input.metadata ?? {}) as Prisma.InputJsonValue,
       ip: input.ip ?? null,
       userAgent: input.userAgent ?? null,
     },

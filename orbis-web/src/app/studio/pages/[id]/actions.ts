@@ -6,12 +6,15 @@ import { requireRole } from "@/lib/session";
 import { BlocksSchema } from "@/lib/blocks";
 import { auditLog } from "@/lib/audit";
 import { revalidateTag } from "next/cache";
+import { getSiteSettings } from "@/lib/settings";
+import { getComplianceConfigFromStoreSettings, scanCompliance } from "@/lib/compliance";
 
 const saveSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1).max(120),
   slug: z.string().min(2).max(64).regex(/^[a-z0-9-]+$/),
   blocksJson: z.string().min(2),
+  complianceAck: z.boolean().optional(),
 });
 
 const rollbackSchema = z.object({
@@ -72,6 +75,17 @@ export async function publishAction(input: z.infer<typeof saveSchema>) {
   if (!parsed.success) throw new Error("Invalid publish input");
 
   const blocks = parseBlocks(parsed.data.blocksJson);
+  const settings = await getSiteSettings();
+  const compliance = getComplianceConfigFromStoreSettings((settings as any)?.store ?? {});
+  const scan = scanCompliance(blocks, compliance.blockedPhrases);
+
+  if (!parsed.data.complianceAck) {
+    throw new Error("Publishing requires compliance checklist acknowledgement");
+  }
+
+  if (compliance.mode === "block" && scan.hits.length > 0) {
+    throw new Error(`Compliance scanner blocked publish. Matched phrases: ${scan.hits.join(", ")}`);
+  }
 
   const page = await prisma.page.update({
     where: { id: parsed.data.id },

@@ -1,61 +1,57 @@
-import { listActiveProductsByCategory } from "@/lib/store";
+import { listActiveCategories, listActiveProductsByCategory } from "@/lib/store";
 import { getStoreSettings } from "@/lib/settings";
-import { ShopGridClient } from "@/components/shop-grid-client";
-import { StoreIdentityCard } from "@/components/store-identity-card";
+import { ProductCard } from "@/components/product-card";
 import { SmartLink } from "@/components/smart-link";
+import { Card, CardContent } from "@/components/ui/card";
 
-const categories = [
-  { key: "ranks", label: "Ranks" },
-  { key: "crates", label: "Crates" },
-  { key: "passes", label: "Passes" },
-  { key: "orbs", label: "Orbs" },
-] as const;
+const labels: Record<string, string> = {
+  ranks: "Ranks",
+  crates: "Crates",
+  passes: "Battle Pass",
+  orbs: "Orbs",
+};
 
-export default async function StorePage({
-  searchParams,
-}: {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
-}) {
-  const sp = await searchParams;
-  const c = typeof sp.c === "string" ? sp.c : "ranks";
-  const active = categories.some((x) => x.key === c) ? c : "ranks";
-
+export default async function StoreLandingPage() {
   const store = await getStoreSettings();
-  const products = await listActiveProductsByCategory(active);
+  const categories = await listActiveCategories();
+  const featured = await listActiveProductsByCategory("ranks");
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-2">
-        {categories.map((cat) => (
-          <SmartLink
-            key={cat.key}
-            href={`/store?c=${cat.key}`}
-            className={
-              cat.key === active
-                ? "rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm"
-                : "rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/70 hover:bg-white/10"
-            }
-          >
-            {cat.label}
-          </SmartLink>
-        ))}
-        <div className="ml-auto text-sm text-white/50">
-          Want the premium pass?{" "}
-          <SmartLink href="/battle-pass" className="underline decoration-white/25 hover:decoration-white/60">
-            Battle Pass
-          </SmartLink>
-        </div>
-      </div>
+    <div className="space-y-8">
+      <Card>
+        <CardContent className="space-y-3">
+          <div className="text-2xl font-semibold">Store</div>
+          <p className="text-sm text-white/60">
+            Browse categories, pick your package, and checkout securely with Tebex.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {categories.map((slug) => (
+              <SmartLink
+                key={slug}
+                href={`/store/category/${slug}`}
+                className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm hover:bg-white/10"
+              >
+                {labels[slug] ?? slug}
+              </SmartLink>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
 
-      <ShopGridClient products={products} currencySymbol={store.currencySymbol} featuredKeys={store.featuredKeys} />
-
-      <StoreIdentityCard />
-
-      <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-sm text-white/60">
-        <div className="font-semibold text-white/80">Receiver certainty</div>
-        <div className="mt-1">
-          In Milestone 4 we add a receiver confirmation step (Minecraft username) before checkout to reduce mis-targeted
-          purchases and refunds.
+      <div>
+        <div className="mb-3 text-sm font-semibold text-white/85">Featured packages</div>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          {featured.slice(0, 3).map((p) => (
+            <div key={p.key} className="space-y-2">
+              <ProductCard product={p} currencySymbol={store.currencySymbol} featured />
+              <SmartLink
+                href={`/store/package/${p.key}`}
+                className="inline-flex rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/80 hover:bg-white/10"
+              >
+                Open package page
+              </SmartLink>
+            </div>
+          ))}
         </div>
       </div>
     </div>

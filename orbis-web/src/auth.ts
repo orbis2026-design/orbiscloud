@@ -1,15 +1,16 @@
 import NextAuth from "next-auth";
-import Credentials from "next-auth/providers/credentials";
 import Discord from "next-auth/providers/discord";
-import { z } from "zod";
-import bcrypt from "bcryptjs";
-import { prisma } from "@/lib/db";
 import { auditLog } from "@/lib/audit";
 
-const credentialsSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(1),
-});
+function isAdminDiscordId(discordId?: string | null) {
+  if (!discordId) return false;
+  const raw = process.env.ORBIS_ADMIN_DISCORD_IDS ?? "";
+  const allow = raw
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  return allow.includes(discordId);
+}
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: [
@@ -17,31 +18,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       clientId: process.env.DISCORD_CLIENT_ID ?? "",
       clientSecret: process.env.DISCORD_CLIENT_SECRET ?? "",
       authorization: { params: { scope: "identify" } },
-    }),
-    Credentials({
-      credentials: {
-        email: { label: "Email", type: "email" },
-        password: { label: "Password", type: "password" },
-      },
-      async authorize(raw) {
-        const parsed = credentialsSchema.safeParse(raw);
-        if (!parsed.success) return null;
-
-        const email = parsed.data.email.toLowerCase();
-        const user = await prisma.user.findUnique({ where: { email } });
-        if (!user) return null;
-
-        const ok = await bcrypt.compare(parsed.data.password, user.passwordHash);
-        if (!ok) return null;
-
-        return {
-          id: user.id,
-          email: user.email,
-          name: user.username,
-          role: user.role,
-          username: user.username,
-        } as any;
-      },
     }),
   ],
   pages: {
@@ -58,13 +34,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         token.discordUsername =
           typeof (profile as any)?.username === "string" ? (profile as any).username : token.discordUsername;
         token.uid = token.uid ?? `discord:${token.discordId ?? "unknown"}`;
-        token.role = token.role ?? "USER";
-      }
-
-      if (user) {
-        token.uid = (user as any).id ?? token.uid;
-        token.username = (user as any).username ?? (user as any).name ?? token.username ?? "";
-        token.role = (user as any).role ?? token.role ?? "USER";
+        token.role = isAdminDiscordId(token.discordId as string | undefined) ? "ADMIN" : "USER";
+        token.username = token.discordUsername ?? token.username ?? "";
       }
 
       return token;
@@ -83,14 +54,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   },
   events: {
     async signIn(message) {
-      // message.user exists for credentials
       await auditLog({
         actorUserId: (message.user as any)?.id ?? null,
         actorEmail: message.user?.email ?? null,
         action: "auth.sign_in",
         targetType: "user",
         targetId: (message.user as any)?.id ?? null,
-        metadata: { provider: message.account?.provider ?? "credentials" },
+        metadata: { provider: message.account?.provider ?? "discord" },
       });
     },
     async signOut(message) {

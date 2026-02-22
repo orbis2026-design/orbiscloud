@@ -40,6 +40,16 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  async redirects() {
+    return [
+      { source: "/battle-pass", destination: "/store/category/passes", permanent: true },
+      { source: "/legal", destination: "/terms", permanent: true },
+      { source: "/store", has: [{ type: "query", key: "c", value: "ranks" }], destination: "/store/category/ranks", permanent: true },
+      { source: "/store", has: [{ type: "query", key: "c", value: "crates" }], destination: "/store/category/crates", permanent: true },
+      { source: "/store", has: [{ type: "query", key: "c", value: "passes" }], destination: "/store/category/passes", permanent: true },
+      { source: "/store", has: [{ type: "query", key: "c", value: "orbs" }], destination: "/store/category/orbs", permanent: true },
+    ];
+  },
 };
 
 export default nextConfig;
