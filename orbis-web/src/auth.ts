@@ -1,5 +1,6 @@
 import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
+import Discord from "next-auth/providers/discord";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/db";
@@ -12,6 +13,11 @@ const credentialsSchema = z.object({
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: [
+    Discord({
+      clientId: process.env.DISCORD_CLIENT_ID ?? "",
+      clientSecret: process.env.DISCORD_CLIENT_SECRET ?? "",
+      authorization: { params: { scope: "identify" } },
+    }),
     Credentials({
       credentials: {
         email: { label: "Email", type: "email" },
@@ -45,12 +51,22 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     strategy: "jwt",
   },
   callbacks: {
-    async jwt({ token, user }) {
-      if (user) {
-        token.uid = (user as any).id;
-        token.username = (user as any).username ?? (user as any).name ?? "";
-        token.role = (user as any).role ?? "USER";
+    async jwt({ token, user, account, profile }) {
+      if (account?.provider === "discord") {
+        if (account.access_token) token.accessToken = account.access_token;
+        token.discordId = typeof (profile as any)?.id === "string" ? (profile as any).id : token.discordId;
+        token.discordUsername =
+          typeof (profile as any)?.username === "string" ? (profile as any).username : token.discordUsername;
+        token.uid = token.uid ?? `discord:${token.discordId ?? "unknown"}`;
+        token.role = token.role ?? "USER";
       }
+
+      if (user) {
+        token.uid = (user as any).id ?? token.uid;
+        token.username = (user as any).username ?? (user as any).name ?? token.username ?? "";
+        token.role = (user as any).role ?? token.role ?? "USER";
+      }
+
       return token;
     },
     async session({ session, token }) {
@@ -59,6 +75,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         (session.user as any).username = (token as any).username;
         (session.user as any).role = (token as any).role;
       }
+      (session as any).accessToken = (token as any).accessToken;
+      (session as any).discordId = (token as any).discordId;
+      (session as any).discordUsername = (token as any).discordUsername;
       return session;
     },
   },
@@ -75,12 +94,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       });
     },
     async signOut(message) {
+      const token = "token" in message ? message.token : null;
       await auditLog({
-        actorUserId: (message.token as any)?.uid ?? null,
-        actorEmail: (message.token as any)?.email ?? null,
+        actorUserId: (token as any)?.uid ?? null,
+        actorEmail: (token as any)?.email ?? null,
         action: "auth.sign_out",
         targetType: "user",
-        targetId: (message.token as any)?.uid ?? null,
+        targetId: (token as any)?.uid ?? null,
       });
     },
   },

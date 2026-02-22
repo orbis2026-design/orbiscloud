@@ -8,6 +8,7 @@ import { Lore } from "@/components/lore";
 import { formatOrbs } from "@/lib/orbs";
 import type { ProductRow } from "@/lib/store";
 import { addToCartAction } from "@/app/store/actions";
+import { RANKS } from "@/lib/brand";
 
 const rarityBadge: Record<string, string> = {
   common: "border-slate-400/20 bg-slate-400/10 text-slate-100",
@@ -31,16 +32,28 @@ export function ProductCard({
   const [pending, start] = useTransition();
 
   const badgeCls = useMemo(() => rarityBadge[product.rarity] ?? rarityBadge.rare, [product.rarity]);
+  const rankStyle = useMemo(() => {
+    const key = Object.keys(RANKS).find((r) => product.title.toLowerCase().includes(r));
+    return key ? RANKS[key] : null;
+  }, [product.title]);
 
   return (
-    <Card className={featured ? "border-white/20 bg-white/[0.05]" : ""}>
+    <Card
+      className={featured ? "border-white/20 bg-white/[0.05]" : ""}
+      style={rankStyle ? { borderColor: `${rankStyle.from}66` } : undefined}
+    >
       <CardContent className="flex h-full flex-col">
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="text-lg font-semibold">{product.title}</div>
             {product.blurb ? <div className="mt-1 text-sm text-white/60">{product.blurb}</div> : null}
           </div>
-          <Badge className={badgeCls}>{product.rarity.toUpperCase()}</Badge>
+          <Badge
+            className={badgeCls}
+            style={rankStyle ? { background: `linear-gradient(90deg, ${rankStyle.from}40, ${rankStyle.to}40)` } : undefined}
+          >
+            {product.rarity.toUpperCase()}
+          </Badge>
         </div>
 
         <div className="mt-4 flex items-center justify-between">

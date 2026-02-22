@@ -2,6 +2,9 @@ import "next-auth";
 
 declare module "next-auth" {
   interface Session {
+    accessToken?: string;
+    discordId?: string;
+    discordUsername?: string;
     user?: {
       id: string;
       username: string;
@@ -17,5 +20,8 @@ declare module "next-auth/jwt" {
     uid?: string;
     username?: string;
     role?: "USER" | "EDITOR" | "ADMIN";
+    accessToken?: string;
+    discordId?: string;
+    discordUsername?: string;
   }
 }

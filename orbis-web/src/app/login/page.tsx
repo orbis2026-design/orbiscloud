@@ -43,8 +43,12 @@ export default async function LoginPage({
         <CardContent className="space-y-4">
           <div>
             <div className="text-xl font-semibold">Sign in</div>
-            <div className="mt-1 text-sm text-white/60">Use your staff credentials.</div>
+            <div className="mt-1 text-sm text-white/60">Use Discord for customer checkout identity, or staff credentials for Studio/Admin.</div>
           </div>
+
+          <SmartLink href="/api/auth/signin/discord" className="block rounded-xl border border-sky-300/20 bg-sky-300/10 px-3 py-2 text-center text-sm text-sky-100 hover:bg-sky-300/15">
+            Continue with Discord
+          </SmartLink>
 
           <form action={action} className="space-y-3">
             <input type="hidden" name="next" value={next} />

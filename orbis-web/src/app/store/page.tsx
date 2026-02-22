@@ -1,6 +1,7 @@
 import { listActiveProductsByCategory } from "@/lib/store";
 import { getStoreSettings } from "@/lib/settings";
 import { ShopGridClient } from "@/components/shop-grid-client";
+import { StoreIdentityCard } from "@/components/store-identity-card";
 import { SmartLink } from "@/components/smart-link";
 
 const categories = [
@@ -47,6 +48,8 @@ export default async function StorePage({
       </div>
 
       <ShopGridClient products={products} currencySymbol={store.currencySymbol} featuredKeys={store.featuredKeys} />
+
+      <StoreIdentityCard />
 
       <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-sm text-white/60">
         <div className="font-semibold text-white/80">Receiver certainty</div>
