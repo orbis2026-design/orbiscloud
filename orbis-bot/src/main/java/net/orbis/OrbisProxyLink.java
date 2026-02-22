@@ -118,6 +118,8 @@ public final class OrbisProxyLink {
 
     // Optional: grant a LuckPerms group when linking completes (proxy-level)
     private String linkGrantGroup;
+    // Optional: auto-send linked players to this server when /link is used.
+    private String linkAutosendServer;
 
     // LuckPerms hook (optional)
     private volatile LuckPerms luckPerms;
@@ -275,6 +277,7 @@ public final class OrbisProxyLink {
             maintenanceModePath = toml.getString("maintenance_mode_path", "/maintenance/mode");
             maintenanceManagePermission = toml.getString("maintenance_manage_permission", "orbis.maintenance.manage");
             linkGrantGroup = toml.getString("link_grant_group", "memberplus");
+            linkAutosendServer = toml.getString("link_autosend_server", survivalServer);
 
             if (sharedSecret == null || sharedSecret.isBlank() || sharedSecret.contains("CHANGE_THIS")) {
                 proxy.getConsoleCommandSource().sendMessage(Component.text(
@@ -335,6 +338,27 @@ public final class OrbisProxyLink {
                 // Best-effort; linking should still succeed even if LP is down.
             }
         });
+    }
+
+    private boolean tryAutosendLinkedPlayer(UUID uuid) {
+        String targetName = (linkAutosendServer == null ? "" : linkAutosendServer.trim());
+        if (targetName.isEmpty()) {
+            return false;
+        }
+
+        Optional<Player> p = proxy.getPlayer(uuid);
+        if (p.isEmpty()) {
+            return false;
+        }
+
+        Optional<RegisteredServer> target = proxy.getServer(targetName);
+        if (target.isEmpty()) {
+            p.get().sendMessage(Component.text("⚠ Linked, but auto-send server was not found: " + targetName, NamedTextColor.YELLOW));
+            return false;
+        }
+
+        p.get().createConnectionRequest(target.get()).fireAndForget();
+        return true;
     }
     // =========================
     // GATE BACKEND CONNECTIONS
@@ -625,33 +649,55 @@ public final class OrbisProxyLink {
                     sendGateMessageThrottled(player, GateReason.MAINTENANCE);
                     return;
                 }
+                maybeGrantLinkGroup(uuid);
                 player.sendMessage(Component.text("✅ You already have access.", NamedTextColor.GREEN));
-                player.sendMessage(Component.text("Use ", NamedTextColor.GRAY)
-                        .append(Component.text("/survival", NamedTextColor.AQUA))
-                        .append(Component.text(" to join.", NamedTextColor.GRAY)));
+                if (!tryAutosendLinkedPlayer(uuid)) {
+                    player.sendMessage(Component.text("Use ", NamedTextColor.GRAY)
+                            .append(Component.text("/survival", NamedTextColor.AQUA))
+                            .append(Component.text(" to join.", NamedTextColor.GRAY)));
+                }
                 return;
             }
 
-            String ign = player.getUsername();
-            player.sendMessage(Component.text("⏳ Requesting link code...", NamedTextColor.GRAY));
-
-            createLinkCodeAsync(uuid, ign).whenComplete((code, ex) -> {
+            player.sendMessage(Component.text("⏳ Checking link status...", NamedTextColor.GRAY));
+            checkLinkStatusAsync(uuid).whenComplete((linked, statusEx) -> {
                 proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                     Optional<Player> p = proxy.getPlayer(uuid);
                     if (p.isEmpty()) return;
 
-                    if (ex != null || code == null) {
-                        p.get().sendMessage(Component.text("⚠ Unable to reach link service. Try again later.", NamedTextColor.RED));
+                    if (statusEx == null && Boolean.TRUE.equals(linked)) {
+                        maybeGrantLinkGroup(uuid);
+                        refreshAccessAsync(uuid, survivalServer, false);
+                        p.get().sendMessage(Component.text("✅ You are already linked.", NamedTextColor.GREEN));
+                        if (!tryAutosendLinkedPlayer(uuid)) {
+                            p.get().sendMessage(Component.text("Use ", NamedTextColor.GRAY)
+                                    .append(Component.text("/survival", NamedTextColor.AQUA))
+                                    .append(Component.text(" to join.", NamedTextColor.GRAY)));
+                        }
                         return;
                     }
 
-                    p.get().sendMessage(Component.text("🔗 Link Code: ", NamedTextColor.GOLD)
-                            .append(Component.text(code, NamedTextColor.AQUA)));
-                    p.get().sendMessage(Component.text("In Discord, run: ", NamedTextColor.GRAY)
-                            .append(Component.text("/link " + code, NamedTextColor.AQUA)));
-                    p.get().sendMessage(Component.text("You will get a confirmation here once linked.", NamedTextColor.GRAY));
+                    String ign = p.get().getUsername();
+                    p.get().sendMessage(Component.text("⏳ Requesting link code...", NamedTextColor.GRAY));
+                    createLinkCodeAsync(uuid, ign).whenComplete((code, createEx) -> {
+                        proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                            Optional<Player> p2 = proxy.getPlayer(uuid);
+                            if (p2.isEmpty()) return;
 
-                    startPollingForAccess(uuid);
+                            if (createEx != null || code == null) {
+                                p2.get().sendMessage(Component.text("⚠ Unable to reach link service. Try again later.", NamedTextColor.RED));
+                                return;
+                            }
+
+                            p2.get().sendMessage(Component.text("🔗 Link Code: ", NamedTextColor.GOLD)
+                                    .append(Component.text(code, NamedTextColor.AQUA)));
+                            p2.get().sendMessage(Component.text("In Discord, run: ", NamedTextColor.GRAY)
+                                    .append(Component.text("/link " + code, NamedTextColor.AQUA)));
+                            p2.get().sendMessage(Component.text("You will get a confirmation here once linked.", NamedTextColor.GRAY));
+
+                            startPollingForAccess(uuid);
+                        }).schedule();
+                    });
                 }).schedule();
             });
         }
@@ -716,10 +762,12 @@ public final class OrbisProxyLink {
 
                     // Tell the player.
                     p2.get().sendMessage(Component.text("✅ Linked!", NamedTextColor.GREEN));
-                    // If the server is in maintenance, the next /survival will show the reason.
-                    p2.get().sendMessage(Component.text("Use ", NamedTextColor.GRAY)
-                            .append(Component.text("/survival", NamedTextColor.AQUA))
-                            .append(Component.text(" to join.", NamedTextColor.GRAY)));
+                    if (!tryAutosendLinkedPlayer(uuid)) {
+                        // If the server is in maintenance, the next /survival will show the reason.
+                        p2.get().sendMessage(Component.text("Use ", NamedTextColor.GRAY)
+                                .append(Component.text("/survival", NamedTextColor.AQUA))
+                                .append(Component.text(" to join.", NamedTextColor.GRAY)));
+                    }
                 }).schedule();
             });
 
