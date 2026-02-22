@@ -1,8 +1,18 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 
 const isWin = process.platform === "win32";
 const pnpmCmd = isWin ? "pnpm.cmd" : "pnpm";
+
+for (const file of [".env", ".env.local"]) {
+  const envPath = resolve(process.cwd(), file);
+  if (!existsSync(envPath)) {
+    continue;
+  }
+  process.loadEnvFile(envPath);
+}
 
 function run(step, args, { allowFailure = false } = {}) {
   console.log(`\n==> ${step}`);
