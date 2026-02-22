@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { BlocksRenderer } from "@/components/blocks/renderer";
 import { BlockBuilderEditor } from "@/components/block-builder-editor";
 import type { Block } from "@/lib/blocks";
+import { scanCompliance } from "@/lib/compliance";
 
 type StudioPageEditorClientProps = {
   page: {
@@ -25,6 +26,9 @@ type StudioPageEditorClientProps = {
   initialPreviewBlocks: Block[];
   initialPreviewError: string | null;
   mediaAssets: Array<{ id: string; url: string; alt: string }>;
+  complianceMode: "warn" | "block";
+  complianceBlockedPhrases: string[];
+  complianceSafeSnippets: string[];
   onSubmit: (formData: FormData) => Promise<void>;
   onRollback: (formData: FormData) => Promise<void>;
 };
@@ -36,6 +40,9 @@ export function StudioPageEditorClient({
   initialPreviewBlocks,
   initialPreviewError,
   mediaAssets,
+  complianceMode,
+  complianceBlockedPhrases,
+  complianceSafeSnippets,
   onSubmit,
   onRollback,
 }: StudioPageEditorClientProps) {
@@ -59,6 +66,8 @@ export function StudioPageEditorClient({
           : null,
       ].filter(Boolean) as string[]
     : [];
+
+  const complianceScan = scanCompliance(previewBlocks, complianceBlockedPhrases);
 
   return (
     <div className="space-y-6">
@@ -103,10 +112,30 @@ export function StudioPageEditorClient({
                   Publish
                 </Button>
               </div>
+
+              <label className="flex items-start gap-2 rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-white/70">
+                <input type="checkbox" name="complianceAck" className="mt-0.5" />
+                <span>
+                  I confirm this page follows EULA-safe monetization rules (no pay-to-win, no gambling framing, no competitive advantage wording).
+                </span>
+              </label>
             </form>
 
             <div className="text-xs text-white/45">
 Milestone 5 in progress: media asset browser integration is now available in image-capable blocks.
+            </div>
+            <div className="rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-white/70">
+              <div className="font-semibold text-white/85">Compliance scanner</div>
+              <div className="mt-1">Mode: <span className="font-mono">{complianceMode}</span></div>
+              <div className="mt-1">Matched phrases: {complianceScan.hits.length ? complianceScan.hits.join(", ") : "none"}</div>
+            </div>
+            <div className="rounded-xl border border-emerald-300/20 bg-emerald-300/10 p-3 text-xs text-emerald-100">
+              <div className="font-semibold">Safe copy snippets</div>
+              <ul className="mt-1 list-disc pl-4">
+                {complianceSafeSnippets.map((snippet) => (
+                  <li key={snippet}>{snippet}</li>
+                ))}
+              </ul>
             </div>
           </CardContent>
         </Card>

@@ -3,6 +3,8 @@ import { prisma } from "@/lib/db";
 import { BlocksSchema } from "@/lib/blocks";
 import { saveDraftAction, publishAction, rollbackToRevisionAction } from "@/app/studio/pages/[id]/actions";
 import { StudioPageEditorClient } from "@/components/studio-page-editor-client";
+import { COMPLIANCE_SAFE_SNIPPETS, getComplianceConfigFromStoreSettings } from "@/lib/compliance";
+import { getSiteSettings } from "@/lib/settings";
 
 function pretty(obj: unknown) {
   return JSON.stringify(obj, null, 2);
@@ -11,7 +13,7 @@ function pretty(obj: unknown) {
 export default async function PageEditor({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
 
-  const [page, revisions, media] = await Promise.all([
+  const [page, revisions, media, settings] = await Promise.all([
     prisma.page.findUnique({
       where: { id },
       select: { id: true, slug: true, title: true, status: true, draftBlocks: true, updatedAt: true },
@@ -27,6 +29,7 @@ export default async function PageEditor({ params }: { params: Promise<{ id: str
       take: 60,
       select: { id: true, url: true, alt: true },
     }),
+    getSiteSettings(),
   ]);
 
   if (!page) return notFound();
@@ -43,6 +46,8 @@ export default async function PageEditor({ params }: { params: Promise<{ id: str
     previewError = e?.message ?? "Unknown error";
   }
 
+  const compliance = getComplianceConfigFromStoreSettings((settings as any)?.store ?? {});
+
   async function formAction(formData: FormData) {
     "use server";
     const id = String(formData.get("id") ?? "");
@@ -50,8 +55,9 @@ export default async function PageEditor({ params }: { params: Promise<{ id: str
     const slug = String(formData.get("slug") ?? "");
     const blocksJson = String(formData.get("blocksJson") ?? "");
     const intent = String(formData.get("intent") ?? "save");
+    const complianceAck = String(formData.get("complianceAck") ?? "") === "on";
 
-    if (intent === "publish") await publishAction({ id, title, slug, blocksJson });
+    if (intent === "publish") await publishAction({ id, title, slug, blocksJson, complianceAck });
     else await saveDraftAction({ id, title, slug, blocksJson });
   }
 
@@ -80,6 +86,9 @@ export default async function PageEditor({ params }: { params: Promise<{ id: str
       initialPreviewBlocks={previewBlocks}
       initialPreviewError={previewError}
       mediaAssets={media.map((item) => ({ id: item.id, url: item.url, alt: item.alt ?? "" }))}
+      complianceMode={compliance.mode}
+      complianceBlockedPhrases={compliance.blockedPhrases}
+      complianceSafeSnippets={COMPLIANCE_SAFE_SNIPPETS}
       onSubmit={formAction}
       onRollback={rollbackAction}
     />

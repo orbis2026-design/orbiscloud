@@ -8,6 +8,7 @@
 - Milestone 5 documentation (`CONFIG.md`, `COMMANDS.md`, `SCHEDULING.md`).
 - Studio preview composition guides (rule-of-thirds, safe area, and F/Z scan hints).
 - Studio precision mode with an 8px grid overlay and basic conversion/layout warnings.
+- Studio publish compliance guardrails: phrase scanner, required acknowledgement, and safe-copy snippets.
 
 ### Changed
 - Studio media uploads now resolve destination from `MEDIA_STORAGE_DRIVER` configuration.
