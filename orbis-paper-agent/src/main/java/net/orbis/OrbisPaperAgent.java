@@ -163,7 +163,7 @@ private List<String> denyPrefixes = List.of();
         reloadConfig();
 
         this.serverName = envOr("ORBIS_SERVER_NAME", getConfig().getString("serverName", "survival")).trim().toLowerCase();
-        this.botBaseUrl = envOr("ORBIS_BOT_URL", getConfig().getString("botBaseUrl", "http://127.0.0.1:8765")).trim();
+        this.botBaseUrl = forceHttpsBaseUrl(envOr("ORBIS_BOT_URL", getConfig().getString("botBaseUrl", "https://127.0.0.1:8765")).trim());
         this.sharedSecret = envOr("ORBIS_SHARED_SECRET", getConfig().getString("sharedSecret", "CHANGE_ME")).trim();
 
         this.keyId = envOr("ORBIS_KEY_ID", getConfig().getString("keyId", "")).trim();
@@ -207,6 +207,14 @@ private List<String> denyPrefixes = List.of();
         if (botBaseUrl.endsWith("/")) botBaseUrl = botBaseUrl.substring(0, botBaseUrl.length() - 1);
 
         getLogger().info("Config loaded: serverName=" + serverName + " botBaseUrl=" + botBaseUrl + " pollSeconds=" + pollSeconds);
+    }
+
+    private static String forceHttpsBaseUrl(String input) {
+        if (input == null || input.isBlank()) return "https://127.0.0.1:8765";
+        if (input.regionMatches(true, 0, "http://", 0, 7)) {
+            return "https://" + input.substring(7);
+        }
+        return input;
     }
 
     private void pollTickSafe() {

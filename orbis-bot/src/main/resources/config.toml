@@ -4,7 +4,7 @@
 # Requests are signed with Signature v2 (anti-replay): X-Orbis-Ts / X-Orbis-Nonce / X-Orbis-Sig.
 
 # Bot API base URL (must be reachable from the Velocity machine)
-bot_base_url = "http://127.0.0.1:8765"
+bot_base_url = "https://127.0.0.1:8765"
 
 # Same secret as API_SHARED_SECRET in your bot .env
 shared_secret = "CHANGE_THIS_TO_MATCH_BOT"
