@@ -1,15 +1,15 @@
-import { prisma } from "@/lib/db";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { updateSettingsAction } from "@/app/admin/settings/actions";
 import { HiddenJsonEditor } from "@/components/hidden-json-editor";
+import { getSiteSettings } from "@/lib/settings";
 
 function pretty(obj: unknown) {
   return JSON.stringify(obj ?? {}, null, 2);
 }
 
 export default async function AdminSettings() {
-  const s = await prisma.siteSettings.findUnique({ where: { id: 1 } });
+  const s = await getSiteSettings();
 
   const themeJson = pretty(s?.theme ?? {});
   const storeJson = pretty(s?.store ?? {});
@@ -40,8 +40,8 @@ export default async function AdminSettings() {
 
           <div className="text-xs text-white/45">
             Tip: set <span className="font-mono">store.featuredKeys</span> to an array like{" "}
-            <span className="font-mono">["rank_cumulus","rank_nimbus","rank_zenith"]</span> to control Home featured
-            items.
+            <span className="font-mono">["rank_cumulus","rank_nimbus","rank_zenith"]</span> to
+            control Home featured items.
           </div>
         </CardContent>
       </Card>

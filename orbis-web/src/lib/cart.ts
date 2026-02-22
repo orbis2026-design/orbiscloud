@@ -12,8 +12,9 @@ export type CartItem = z.infer<typeof CartSchema>[number];
 
 const COOKIE = "orbis_cart";
 
-export function readCart(): CartItem[] {
-  const c = cookies().get(COOKIE)?.value;
+export async function readCart(): Promise<CartItem[]> {
+  const cookieStore = await cookies();
+  const c = cookieStore.get(COOKIE)?.value;
   if (!c) return [];
   try {
     const raw = JSON.parse(c);
@@ -24,8 +25,9 @@ export function readCart(): CartItem[] {
   }
 }
 
-export function writeCart(items: CartItem[]) {
-  cookies().set(COOKIE, JSON.stringify(items), {
+export async function writeCart(items: CartItem[]) {
+  const cookieStore = await cookies();
+  cookieStore.set(COOKIE, JSON.stringify(items), {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
@@ -34,14 +36,15 @@ export function writeCart(items: CartItem[]) {
   });
 }
 
-export function addToCart(key: string, qty: number) {
-  const items = readCart();
+export async function addToCart(key: string, qty: number) {
+  const items = await readCart();
   const existing = items.find((i) => i.key === key);
   if (existing) existing.qty = Math.min(99, existing.qty + qty);
   else items.push({ key, qty });
-  writeCart(items);
+  await writeCart(items);
 }
 
-export function clearCart() {
-  cookies().set(COOKIE, "", { httpOnly: true, path: "/", maxAge: 0 });
+export async function clearCart() {
+  const cookieStore = await cookies();
+  cookieStore.set(COOKIE, "", { httpOnly: true, path: "/", maxAge: 0 });
 }

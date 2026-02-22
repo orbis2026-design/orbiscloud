@@ -5,7 +5,9 @@ import { prisma } from "@/lib/db";
 import { auth } from "@/auth";
 
 export async function clearCartAction() {
-  clearCart();
+  await clearCart();
   const session = await auth();
-  await prisma.siteEvent.create({ data: { type: "store.clear_cart", metadata: { userId: session?.user?.id ?? null } } });
+  await prisma.siteEvent.create({
+    data: { type: "store.clear_cart", metadata: { userId: session?.user?.id ?? null } },
+  });
 }

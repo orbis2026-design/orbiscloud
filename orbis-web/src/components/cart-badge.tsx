@@ -1,8 +1,8 @@
 import { readCart } from "@/lib/cart";
 import { SmartLink } from "@/components/smart-link";
 
-export function CartBadge() {
-  const items = readCart();
+export async function CartBadge() {
+  const items = await readCart();
   const count = items.reduce((a, b) => a + b.qty, 0);
 
   return (

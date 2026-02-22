@@ -18,7 +18,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "test:e2e:ui": "playwright test --ui"
+    "test:e2e:ui": "playwright test --ui",
+    "db:first-run": "node scripts/first-run-db.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.995.0",
