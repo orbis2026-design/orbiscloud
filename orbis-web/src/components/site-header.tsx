@@ -6,12 +6,15 @@ import { SmartLink } from "@/components/smart-link";
 import { getThemeSettings } from "@/lib/settings";
 import { ServerIpBadge } from "@/components/server-ip-badge";
 import { AccountLinkedChip } from "@/components/account-linked-chip";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 const tabs = [
-  { href: "/store?c=ranks", label: "Ranks" },
-  { href: "/store?c=crates", label: "Crates" },
-  { href: "/battle-pass", label: "Battle Pass" },
-  { href: "/store?c=orbs", label: "Orbs" },
+  { href: "/store/category/ranks", label: "Ranks" },
+  { href: "/store/category/crates", label: "Crates" },
+  { href: "/store/category/passes", label: "Battle Pass" },
+  { href: "/store/category/orbs", label: "Orbs" },
+  { href: "/support", label: "Support" },
+  { href: "/policies", label: "Policies" },
 ];
 
 export async function SiteHeader() {
@@ -43,6 +46,7 @@ export async function SiteHeader() {
         </nav>
 
         <div className="flex items-center gap-2">
+          <ThemeToggle />
           <AccountLinkedChip />
           {session?.user && (role === "EDITOR" || role === "ADMIN") ? (
             <SmartLink

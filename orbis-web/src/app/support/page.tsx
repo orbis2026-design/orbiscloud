@@ -6,7 +6,7 @@ export default function SupportPage() {
       <CardContent className="space-y-2">
         <div className="text-2xl font-semibold">Support</div>
         <p className="text-sm text-white/60">
-          Placeholder route. Add ticket links, FAQ, and Discord information here.
+          Need help with delivery or account linking? Contact support and include your Discord ID and package receipt.
         </p>
       </CardContent>
     </Card>
