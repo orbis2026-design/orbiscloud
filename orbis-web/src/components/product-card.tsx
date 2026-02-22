@@ -19,6 +19,15 @@ const rarityBadge: Record<string, string> = {
   legend: "border-amber-400/20 bg-amber-400/10 text-amber-100",
 };
 
+const rarityGradient: Record<string, { from: string; to: string }> = {
+  common: { from: "#64748b", to: "#94a3b8" },
+  uncommon: { from: "#10b981", to: "#34d399" },
+  rare: { from: "#38bdf8", to: "#6366f1" },
+  epic: { from: "#8b5cf6", to: "#c084fc" },
+  mythic: { from: "#ec4899", to: "#fb7185" },
+  legend: { from: "#f59e0b", to: "#f97316" },
+};
+
 export function ProductCard({
   product,
   currencySymbol,
@@ -37,12 +46,31 @@ export function ProductCard({
     return key ? RANKS[key] : null;
   }, [product.title]);
 
+  const baseGradient = rankStyle ?? rarityGradient[product.rarity] ?? rarityGradient.rare;
+  const cardStyle = {
+    borderColor: `${baseGradient.from}aa`,
+    background: `linear-gradient(155deg, ${baseGradient.from}66 0%, ${baseGradient.to}42 100%)`,
+    boxShadow: `inset 0 0 0 1px ${baseGradient.to}22`,
+  };
+
   return (
     <Card
-      className={featured ? "border-white/20 bg-white/[0.05]" : ""}
-      style={rankStyle ? { borderColor: `${rankStyle.from}66` } : undefined}
+      className={featured ? "border-white/20 bg-white/[0.05]" : "cursor-pointer"}
+      style={cardStyle}
+      role="button"
+      tabIndex={0}
+      onClick={() => setShowDetails((v) => !v)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          setShowDetails((v) => !v);
+        }
+      }}
     >
       <CardContent className="flex h-full flex-col">
+        <div className="mb-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-[11px] uppercase tracking-wide text-white/55">
+          Image / Icon / Banner / Logo / Product placeholder
+        </div>
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="text-lg font-semibold">{product.title}</div>
@@ -64,13 +92,13 @@ export function ProductCard({
         <div className="mt-4 flex flex-wrap gap-2">
           <Button
             size="sm"
-            onClick={() => start(async () => addToCartAction({ key: product.key, qty: 1 }))}
+            onClick={(e) => {
+              e.stopPropagation();
+              start(async () => addToCartAction({ key: product.key, qty: 1 }));
+            }}
             disabled={pending}
           >
             {pending ? "Adding…" : "Buy"}
-          </Button>
-          <Button size="sm" variant="subtle" onClick={() => setShowDetails((v) => !v)}>
-            {showDetails ? "Hide details" : "See all details"}
           </Button>
         </div>
 

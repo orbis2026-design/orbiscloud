@@ -4,7 +4,8 @@ import type { Metadata } from "next";
 import { Providers } from "@/app/providers";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
-import { getThemeSettings } from "@/lib/settings";
+import { getSiteSettings, getThemeSettings } from "@/lib/settings";
+import { getThemeCss } from "@/lib/design-console";
 
 export const metadata: Metadata = {
   title: "Orbis Network",
@@ -18,12 +19,20 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const theme = await getThemeSettings();
+  const site = await getSiteSettings();
+  const designCss = getThemeCss(site.theme);
   const bg = theme.backgroundImageUrl?.trim() ? `url(${theme.backgroundImageUrl})` : "";
 
   return (
     <html lang="en" suppressHydrationWarning>
+      <head>
+        <style id="design-console-vars" dangerouslySetInnerHTML={{ __html: designCss }} />
+      </head>
       <body style={{ fontFamily: theme.fontSans, fontSize: theme.baseFontSize }}>
         <Providers>
+          <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-white focus:px-3 focus:py-2 focus:text-slate-900">
+            Skip to main content
+          </a>
           <div className="min-h-screen">
             <div className="fixed inset-0 -z-10">
               <div
@@ -35,7 +44,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             </div>
 
             <SiteHeader />
-            <main className="container py-10">{children}</main>
+            <main id="main-content" className="container py-10">{children}</main>
             <SiteFooter />
           </div>
         </Providers>
