@@ -5,6 +5,7 @@ declare module "next-auth" {
     accessToken?: string;
     discordId?: string;
     discordUsername?: string;
+    privilegeActive?: boolean;
     user?: {
       id: string;
       username: string;
@@ -23,5 +24,6 @@ declare module "next-auth/jwt" {
     accessToken?: string;
     discordId?: string;
     discordUsername?: string;
+    privilegeActive?: boolean;
   }
 }

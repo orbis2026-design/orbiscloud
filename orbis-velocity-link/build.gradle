@@ -87,6 +87,10 @@ tasks.named('check') {
     dependsOn tasks.named('forbidLegacySchedulers')
 }
 
+tasks.named('compileJava') {
+    dependsOn tasks.named('forbidLegacySchedulers')
+}
+
 tasks.build {
     dependsOn tasks.shadowJar
 }

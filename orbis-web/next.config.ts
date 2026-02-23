@@ -1,7 +1,13 @@
 import type { NextConfig } from "next";
 
+const devOrigins = (process.env.ALLOWED_DEV_ORIGINS ?? "")
+  .split(",")
+  .map((v) => v.trim())
+  .filter(Boolean);
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  ...(devOrigins.length ? { allowedDevOrigins: devOrigins } : {}),
   experimental: {
     // App Router is default in Next 15. Keep server actions enabled.
     serverActions: {

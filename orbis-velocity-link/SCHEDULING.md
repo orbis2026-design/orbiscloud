@@ -1,7 +1,10 @@
-# SCHEDULING
+# orbis-velocity-link Scheduling
 
-Velocity-link runs on Velocity scheduler contexts:
-- Non-blocking async HTTP for link/access/maintenance polling.
-- Scheduler hop to proxy thread before player messaging and connection actions.
+## Context map
+- **Async/Futures (Velocity)**: HTTP calls, JSON parsing, signature/canonical payload generation.
+- **Proxy scheduler loop (Velocity)**: periodic poll ticks and maintenance/link refresh intervals.
+- **Player interaction hop-back**: connection requests and player-facing messaging executed in Velocity-safe callback context.
 
-No legacy Bukkit scheduler API usage is used in this module.
+## Guardrails
+- This plugin is Velocity-only and does not use Bukkit APIs at runtime.
+- Build includes `forbidLegacySchedulers` to fail fast if forbidden Bukkit legacy scheduler tokens are introduced in source.

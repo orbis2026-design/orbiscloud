@@ -1,16 +1,18 @@
-# Project Status (Snapshot)
+# Project Status Snapshot
 
-**Bundle purpose:** a secure, premium, Discord-linked commerce + control plane for Orbis Network.
+## Network fit assessment
+Current components can provide a full Minecraft backend/webstore pipeline:
+- Identity/linking + moderation in Discord + Cloud.
+- Proxy-gate enforcement in Velocity.
+- In-server execution in Paper/Folia.
+- Purchase/admin UX in Orbis Web.
 
-## Current state
-- Storefront-only Tebex fulfillment enforced (`custom.orbis_uuid` required)
-- Keyring auth in Cloud with KeyId headers in Velocity + Paper Agent + Storefront
-- Discord OAuth in Storefront; user selects linked Minecraft profile
-- Action queue pattern in place (servers poll and execute)
+## Health summary
+- **Architecture cohesion**: good with strict config discipline.
+- **Operational risk**: medium (multi-service secret/config coupling).
+- **Scalability headroom**: moderate while Cloud remains SQLite-backed.
 
-## Immediate next priorities
-1) Rate limiting + request size caps in Cloud
-2) Receipt page (delivery timeline)
-3) Dual-key rotation support + rotation playbook
-4) Staging environment (dev keys + dev Tebex mapping)
-
+## Immediate actions
+1. Use `docs/USER_GUIDE.md` as single operational source of truth.
+2. Keep runtime secrets out of repo and injected at runtime.
+3. Implement OWNER step-up control patterns in `orbis-web` for privileged operations.

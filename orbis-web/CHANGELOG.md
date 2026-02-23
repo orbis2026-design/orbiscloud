@@ -1,18 +1,11 @@
-# Changelog
+# orbis-web Changelog
 
-## Unreleased
+## 2026-02 Auth hardening + DNS/OAuth ops notes
+- Added defensive privilege-session helper (`src/lib/mfa.ts`) so missing Prisma delegate/schema drift does not crash NextAuth session callbacks.
+- Session callback now sets `privilegeActive` fail-closed instead of throwing JWT session errors.
+- Added optional `ALLOWED_DEV_ORIGINS` wiring in `next.config.ts` to support explicit dev-origin allowlisting.
+- Updated env/docs for Cloudflare + Spaceship + Discord OAuth callback configuration and localhost misroute troubleshooting.
 
-### Added
-- Media storage abstraction supporting local filesystem and S3-compatible object storage.
-- Studio block editor media-library selectors for Hero and Gallery blocks.
-- Milestone 5 documentation (`CONFIG.md`, `COMMANDS.md`, `SCHEDULING.md`).
-- Studio preview composition guides (rule-of-thirds, safe area, and F/Z scan hints).
-- Studio precision mode with an 8px grid overlay and basic conversion/layout warnings.
-- Studio publish compliance guardrails: phrase scanner, required acknowledgement, and safe-copy snippets.
-- Media artwork metadata fields and Studio filtering (`assetType`, tags, product/category linking, focal points).
-- Admin Design Console with tabbed UX/theme controls and guardrail toggles (no source-code editing).
-- Admin Code Editor restored in parallel with Design Console.
-- Studio media upload supports multiple files per submission.
-
-### Changed
-- Studio media uploads now resolve destination from `MEDIA_STORAGE_DRIVER` configuration.
+## 2026-02 Documentation Refresh
+- Updated docs to align with unified Orbis system architecture.
+- Clarified role of webstore/admin layer relative to Cloud and game plugins.

@@ -1,7 +1,7 @@
-# COMMANDS
+# orbis-velocity-link Commands
 
-- `/link`
-- `/survival`
-- `/maintenance [status|on|off|toggle] [server] [reason...]`
+- `/link`: link flow and status confirmation.
+- `/survival`: connect player to configured backend server.
+- `/maintenance [status|on|off|toggle] [server] [reason...]`: maintenance controls (permission-gated).
 
-Selected command replies are now sourced from `config.toml` message keys and prefixed with `message_prefix`.
+Operational note: command behavior depends on signed Cloud API responses; if auth fails, verify `key_id/shared_secret`, base URL, and signature skew settings end-to-end.

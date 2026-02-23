@@ -1,7 +1,17 @@
-# Orbis Velocity Link
+# orbis-velocity-link
 
-Velocity plugin for Orbis Cloud access gating, linking, maintenance control, and social bridge.
+Velocity edge plugin for Orbis Cloud integration.
 
-## Highlights
-- Signed API v2 requests (unchanged signing headers/signature behavior).
-- Configurable chat prefix and selected player-facing messages in `config.toml`.
+## Role in the stack
+- Enforces player access/link state at proxy edge.
+- Provides player commands (`/link`, `/maintenance`, `/survival`).
+- Bridges maintenance/social state from Cloud to network edge.
+
+## Build hardening
+- Build enforces a legacy scheduler guardrail task (`forbidLegacySchedulers`) during `compileJava` and `check`.
+- Signature helper methods are hardened to avoid method-signature drift during signed-request/config-signing changes.
+
+## Primary docs
+- Canonical guide: `../docs/USER_GUIDE.md`
+- Build/setup: `../docs/BUILD_AND_SETUP.md`
+- Config matrix: `../docs/CONFIG_KNOBS.md`

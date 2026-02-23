@@ -1,23 +1,35 @@
-# Orbis Patched Bundle (All Systems)
+# OrbisCloud Monorepo
 
-This zip contains the updated folders for:
-- Orbis_Cloud/                 (Discord bot + API)
-- orbis-tebex-storefront/      (Next.js storefront)
-- orbis-velocity-link/         (Velocity plugin)
-- orbis-paper-agent/           (Paper agent)
+OrbisCloud is a multi-service Minecraft network backend + storefront platform:
+- **orbis-bot**: Discord + FastAPI control plane and action queue.
+- **orbis-velocity-link**: Velocity edge plugin for link/auth/maintenance decisions.
+- **orbis-paper-agent**: Paper/Folia-compatible execution agent for in-game actions.
+- **orbis-web**: Next.js storefront/admin surface.
 
-Start with ROLL_OUT_CHECKLIST.md.
+## Single source of documentation
+Use **`docs/USER_GUIDE.md`** as the canonical operator guide for:
+- installation and bootstrap order,
+- production setup (Hetzner + game hosts),
+- secret/key management,
+- troubleshooting (`203/EXEC`, `.env` safety),
+- rollout and verification.
 
-## Documentation
-- docs/BUILD_AND_SETUP.md
-- docs/CONFIG_KNOBS.md
-- docs/SYSTEM_STATUS_AND_GOALS.md
-- docs/ROADMAP_50.md
+## Quick links
+- Canonical guide: `docs/USER_GUIDE.md`
+- Deployment details: `docs/BUILD_AND_SETUP.md`
+- Configuration matrix: `docs/CONFIG_KNOBS.md`
+- Cohesion/risk/roadmap: `docs/SYSTEM_STATUS_AND_GOALS.md`
+- Folia scheduler discipline: `docs/FOLIA_SUPPORT.md`
+- Rollout checklist: `ROLL_OUT_CHECKLIST.md`
 
-## Interactive configuration
-- tools/configure_orbis.py
+## Current architecture summary
+1. Players authenticate/link via Velocity + Discord (through Orbis Cloud).
+2. Purchases/admin events originate from Orbis Web or Discord workflows.
+3. Orbis Cloud signs + queues actions per server target.
+4. Paper Agent polls, validates, executes, and ACKs action slices.
 
-
-
-## Paper + Folia support
-Development rules and scheduling patterns live in `docs/FOLIA_SUPPORT.md`.
+## Non-negotiable production rules
+- Keep runtime secrets **outside git-tracked files**.
+- Use key-id scoped ORBIS signature auth across all service-to-service traffic.
+- Enforce strict scheduler discipline for Paper/Folia workloads.
+- Treat `systemd status=203/EXEC` as a service-unit execution/path issue first.

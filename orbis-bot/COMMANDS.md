@@ -1,10 +1,13 @@
-# Commands
+# orbis-bot Interaction Surface
 
-- `/link`
-  - Checks live link status first.
-  - If already linked: confirms, applies configured LP group (best effort), auto-sends to `link_autosend_server` when configured.
-  - If not linked: creates link code and starts polling.
-- `/survival`
-  - Attempts connection to configured `survival_server`.
-- `/maintenance`
-  - Reads/toggles maintenance mode via Orbis Cloud endpoint (permission-gated).
+## Discord side
+- Link/account workflows.
+- Maintenance and administrative control commands.
+- Ticket/moderation utilities (if configured).
+
+## API side (consumed by other services)
+- Health checks.
+- Signed access/link/action routes.
+- Action polling and acknowledgement routes for agents.
+
+Operational note: all consumers must use matching keyId/secret and signature timing windows.

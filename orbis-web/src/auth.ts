@@ -1,6 +1,7 @@
 import NextAuth from "next-auth";
 import Discord from "next-auth/providers/discord";
 import { auditLog } from "@/lib/audit";
+import { hasActivePrivilegeSession } from "@/lib/mfa";
 
 function isAdminDiscordId(discordId?: string | null) {
   if (!discordId) return false;
@@ -49,6 +50,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       (session as any).accessToken = (token as any).accessToken;
       (session as any).discordId = (token as any).discordId;
       (session as any).discordUsername = (token as any).discordUsername;
+
+      const uid = (token as any)?.uid as string | undefined;
+      (session as any).privilegeActive = await hasActivePrivilegeSession(uid ?? null);
+
       return session;
     },
   },

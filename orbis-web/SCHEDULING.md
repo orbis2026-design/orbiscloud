@@ -1,19 +1,9 @@
-# Scheduling / Execution Context Map
+# orbis-web Execution Model
 
-This repository is a Next.js web app (not a Paper/Folia plugin), so Folia thread-affinity scheduling does not apply directly.
+- Request/response execution on Next.js server runtime.
+- Async DB/network operations via Node runtime and Prisma.
+- Long-running or high-risk operations should be delegated to Cloud action queue rather than blocking web requests.
 
-## Context map used in this milestone
-
-- **Server Action context**
-  - `uploadMediaAction` validates input and writes objects through `media-storage`.
-- **Storage client context**
-  - Local mode: Node filesystem write to `public/uploads`.
-  - S3 mode: AWS SDK `PutObjectCommand` to bucket/key.
-- **UI context**
-  - Studio page editor consumes media records and provides picker controls for Hero/Gallery block fields.
-
-## Hop points
-
-- Browser form submit -> Next.js Server Action (`uploadMediaAction`).
-- Server Action -> storage provider implementation (`local` or `s3`).
-- Database media rows -> client editor picker props.
+## Session callback safety
+- Auth session enrichment must not throw on optional data sources.
+- Privilege-session checks are implemented as fail-closed lookups to avoid JWT session error loops during schema/client drift.
