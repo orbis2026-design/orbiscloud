@@ -3,12 +3,13 @@ import { generateText } from "ai";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { requireRole } from "@/lib/session";
+import { requireOwnerStepUp, requireRole } from "@/lib/session";
 import { getAdminAiConfig } from "@/lib/ai-config";
 
 export async function POST(req: Request) {
   try {
     await requireRole(["ADMIN"]);
+    await requireOwnerStepUp({ scope: "OWNER" });
     const body = (await req.json()) as { messages?: Array<{ role?: string; content?: string }> };
     const transcript = (body.messages ?? [])
       .slice(-12)
