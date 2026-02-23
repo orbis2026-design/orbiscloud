@@ -122,6 +122,9 @@ public final class OrbisProxyLink {
     // Optional: grant a LuckPerms group when linking completes (proxy-level)
     private String linkGrantGroup;
 
+    private String messagePrefix;
+    private Map<String, String> messages = Map.of();
+
     // Social (Cloud-backed; lightweight proxy UX)
     private boolean enableSocial;
     private String playerSessionPath;
@@ -152,30 +155,7 @@ public final class OrbisProxyLink {
     private record CachedDecision(boolean allowed, boolean maintenance, long expiresAtMs) {}
 
     // UUID -> CachedDecision
-    
-// Simple circuit breaker: if Cloud is failing repeatedly, stop hammering for a short window.
-private volatile long cloudDownUntilMs = 0L;
-private volatile int cloudConsecutiveFailures = 0;
-private final long cloudTripMs = 20_000L;
-private final int cloudTripAfterFailures = 5;
-
-private boolean cloudCircuitOpen() {
-    return System.currentTimeMillis() < cloudDownUntilMs;
-}
-
-private void cloudNoteSuccess() {
-    cloudConsecutiveFailures = 0;
-    cloudDownUntilMs = 0L;
-}
-
-private void cloudNoteFailure() {
-    int f = ++cloudConsecutiveFailures;
-    if (f >= cloudTripAfterFailures) {
-        cloudDownUntilMs = System.currentTimeMillis() + cloudTripMs;
-    }
-}
-
-private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
+    private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
 
     // UUID -> last time we sent the gate message
     private final Map<UUID, Long> lastGateMsgMs = new ConcurrentHashMap<>();
@@ -322,7 +302,7 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
 
             Toml toml = new Toml().read(configFile);
 
-            botBaseUrl = toml.getString("bot_base_url", "http://127.0.0.1:8765");
+            botBaseUrl = forceHttpsBaseUrl(toml.getString("bot_base_url", "https://127.0.0.1:8765"));
             sharedSecret = toml.getString("shared_secret", "CHANGE_THIS_TO_MATCH_BOT");
 
             keyId = toml.getString("key_id", "proxy");
@@ -345,12 +325,12 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
             gatedServersLower = Set.copyOf(gate);
 
             pollSeconds = Math.toIntExact(toml.getLong("poll_seconds", 3L));
-            pollTimeoutSeconds = Math.toIntExact(toml.getLong("poll_timeout_seconds", 180L));
+            pollTimeoutSeconds = Math.toIntExact(toml.getLong("poll_timeout_seconds", 120L));
 
-            accessCacheSeconds = Math.toIntExact(toml.getLong("access_cache_seconds", 45L));
-            accessNegativeCacheSeconds = Math.toIntExact(toml.getLong("access_negative_cache_seconds", 15L));
+            accessCacheSeconds = Math.toIntExact(toml.getLong("access_cache_seconds", 15L));
+            accessNegativeCacheSeconds = Math.toIntExact(toml.getLong("access_negative_cache_seconds", 5L));
             gateMessageCooldownSeconds = Math.toIntExact(toml.getLong("gate_message_cooldown_seconds", 3L));
-            apiTimeoutSeconds = Math.toIntExact(toml.getLong("api_timeout_seconds", 4L));
+            apiTimeoutSeconds = Math.toIntExact(toml.getLong("api_timeout_seconds", 5L));
             apiTimeout = Duration.ofSeconds(Math.max(2, apiTimeoutSeconds));
 
             accessCheckPathTemplate = toml.getString("access_check_path_template", "/access/survival/{uuid}");
@@ -372,6 +352,18 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
             // Social (optional)
             enableSocial = Boolean.TRUE.equals(toml.getBoolean("enable_social", true));
             playerSessionPath = toml.getString("player_session_path", "/player/session");
+
+            messagePrefix = toml.getString("message_prefix", "[Orbis] ");
+            Toml msgSection = toml.getTable("messages");
+            Map<String, String> loadedMessages = new ConcurrentHashMap<>();
+            if (msgSection != null) {
+                for (Map.Entry<String, Object> e : msgSection.toMap().entrySet()) {
+                    if (e.getValue() instanceof String s && !s.isBlank()) {
+                        loadedMessages.put(e.getKey(), s);
+                    }
+                }
+            }
+            messages = Map.copyOf(loadedMessages);
             Long scs = toml.getLong("social_cache_seconds", 5L);
             socialCacheSeconds = Math.max(1, Math.min(60, scs != null ? scs.intValue() : 5));
 
@@ -450,6 +442,19 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
             }
         });
     }
+    private String msg(String key, String fallback) {
+        return msg(key, fallback, Map.of());
+    }
+
+    private String msg(String key, String fallback, Map<String, String> placeholders) {
+        String raw = messages.getOrDefault(key, fallback);
+        String out = raw;
+        for (Map.Entry<String, String> e : placeholders.entrySet()) {
+            out = out.replace("{" + e.getKey() + "}", e.getValue() == null ? "" : e.getValue());
+        }
+        return (messagePrefix == null ? "" : messagePrefix) + out;
+    }
+
     // =========================
     // GATE BACKEND CONNECTIONS
     // =========================
@@ -483,7 +488,7 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
 
         // No cache: route to hub (or deny) and verify asynchronously.
         routeToHubOrDeny(event);
-        player.sendMessage(Component.text("🔎 Verifying access...", NamedTextColor.GRAY));
+        player.sendMessage(Component.text(msg("verifying_access", "🔎 Verifying access..."), NamedTextColor.GRAY));
         refreshAccessAsync(uuid, targetName, true);
     }
 
@@ -505,15 +510,13 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
         lastGateMsgMs.put(player.getUniqueId(), now);
 
         if (reason == GateReason.MAINTENANCE) {
-            player.sendMessage(Component.text("🛠 This server is in maintenance.", NamedTextColor.YELLOW));
-            player.sendMessage(Component.text("Staff only. Try again later.", NamedTextColor.GRAY));
+            player.sendMessage(Component.text(msg("gate_maintenance", "🛠 This server is in maintenance."), NamedTextColor.YELLOW));
+            player.sendMessage(Component.text(msg("gate_maintenance_hint", "Staff only. Try again later."), NamedTextColor.GRAY));
             return;
         }
 
-        player.sendMessage(Component.text("🔒 This server requires Discord linking.", NamedTextColor.RED));
-        player.sendMessage(Component.text("Type ", NamedTextColor.GRAY)
-                .append(Component.text("/link", NamedTextColor.AQUA))
-                .append(Component.text(" to get your code.", NamedTextColor.GRAY)));
+        player.sendMessage(Component.text(msg("gate_link_required", "🔒 This server requires Discord linking."), NamedTextColor.RED));
+        player.sendMessage(Component.text(msg("gate_link_hint", "Type /link to get your code."), NamedTextColor.GRAY));
     }
 
     // =========================
@@ -525,7 +528,7 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
         public void execute(Invocation invocation) {
             CommandSource src = invocation.source();
             if (!(src instanceof Player player)) {
-                src.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                src.sendMessage(Component.text(msg("players_only", "Players only."), NamedTextColor.RED));
                 return;
             }
 
@@ -607,13 +610,13 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
             Player player = (src instanceof Player p) ? p : null;
 
             if (maintenanceManagePermission == null || maintenanceManagePermission.isBlank()) {
-                src.sendMessage(Component.text("Maintenance command is not configured.", NamedTextColor.RED));
+                src.sendMessage(Component.text(msg("maintenance_not_configured", "Maintenance command is not configured."), NamedTextColor.RED));
                 return;
             }
 
             // Staff-only: require permission if invoked by a player (console is always allowed).
             if (player != null && !player.hasPermission(maintenanceManagePermission)) {
-                src.sendMessage(Component.text("No permission.", NamedTextColor.RED));
+                src.sendMessage(Component.text(msg("no_permission", "No permission."), NamedTextColor.RED));
                 return;
             }
 
@@ -654,7 +657,7 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
             server = server.trim().toLowerCase(Locale.ROOT);
 
             String displayMode = mode.toUpperCase(Locale.ROOT);
-            src.sendMessage(Component.text("🛠 Maintenance " + displayMode + " → " + server, NamedTextColor.GRAY));
+            src.sendMessage(Component.text(msg("maintenance_request", "🛠 Maintenance {mode} → {server}", Map.of("mode", displayMode, "server", server)), NamedTextColor.GRAY));
 
             UUID actor = (player != null) ? player.getUniqueId() : new UUID(0L, 0L);
             CommandSource replyTo = src;
@@ -669,7 +672,7 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
                     }
 
                     if (ex != null || obj == null) {
-                        replyTo.sendMessage(Component.text("⚠ Maintenance request failed.", NamedTextColor.RED));
+                        replyTo.sendMessage(Component.text(msg("maintenance_failed", "⚠ Maintenance request failed."), NamedTextColor.RED));
                         return;
                     }
 
@@ -677,14 +680,14 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
                     String state = maint ? "ON" : "OFF";
 
                     if (finalMode.equals("status")) {
-                        replyTo.sendMessage(Component.text("🛠 " + finalServer + " maintenance: " + state, maint ? NamedTextColor.YELLOW : NamedTextColor.GREEN));
+                        replyTo.sendMessage(Component.text(msg("maintenance_status", "🛠 {server} maintenance: {state}", Map.of("server", finalServer, "state", state)), maint ? NamedTextColor.YELLOW : NamedTextColor.GREEN));
                         return;
                     }
 
                     // Policy changed: clear caches so joins reflect immediately.
                     accessCache.clear();
 
-                    replyTo.sendMessage(Component.text("✅ " + finalServer + " maintenance is now " + state, maint ? NamedTextColor.YELLOW : NamedTextColor.GREEN));
+                    replyTo.sendMessage(Component.text(msg("maintenance_updated", "✅ {server} maintenance is now {state}", Map.of("server", finalServer, "state", state)), maint ? NamedTextColor.YELLOW : NamedTextColor.GREEN));
                 }).schedule();
             });
         }
@@ -725,7 +728,7 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
         public void execute(Invocation invocation) {
             CommandSource src = invocation.source();
             if (!(src instanceof Player player)) {
-                src.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                src.sendMessage(Component.text(msg("players_only", "Players only."), NamedTextColor.RED));
                 return;
             }
 
@@ -739,15 +742,13 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
                     sendGateMessageThrottled(player, GateReason.MAINTENANCE);
                     return;
                 }
-                player.sendMessage(Component.text("✅ You already have access.", NamedTextColor.GREEN));
-                player.sendMessage(Component.text("Use ", NamedTextColor.GRAY)
-                        .append(Component.text("/survival", NamedTextColor.AQUA))
-                        .append(Component.text(" to join.", NamedTextColor.GRAY)));
+                player.sendMessage(Component.text(msg("already_has_access", "✅ You already have access."), NamedTextColor.GREEN));
+                player.sendMessage(Component.text(msg("use_survival", "Use /survival to join."), NamedTextColor.GRAY));
                 return;
             }
 
             String ign = player.getUsername();
-            player.sendMessage(Component.text("⏳ Requesting link code...", NamedTextColor.GRAY));
+            player.sendMessage(Component.text(msg("requesting_link_code", "⏳ Requesting link code..."), NamedTextColor.GRAY));
 
             createLinkCodeAsync(uuid, ign).whenComplete((code, ex) -> {
                 proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
@@ -755,15 +756,13 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
                     if (p.isEmpty()) return;
 
                     if (ex != null || code == null) {
-                        p.get().sendMessage(Component.text("⚠ Unable to reach link service. Try again later.", NamedTextColor.RED));
+                        p.get().sendMessage(Component.text(msg("link_service_unreachable", "⚠ Unable to reach link service. Try again later."), NamedTextColor.RED));
                         return;
                     }
 
-                    p.get().sendMessage(Component.text("🔗 Link Code: ", NamedTextColor.GOLD)
-                            .append(Component.text(code, NamedTextColor.AQUA)));
-                    p.get().sendMessage(Component.text("In Discord, run: ", NamedTextColor.GRAY)
-                            .append(Component.text("/link " + code, NamedTextColor.AQUA)));
-                    p.get().sendMessage(Component.text("You will get a confirmation here once linked.", NamedTextColor.GRAY));
+                    p.get().sendMessage(Component.text(msg("link_code", "🔗 Link Code: {code}", Map.of("code", code)), NamedTextColor.GOLD));
+                    p.get().sendMessage(Component.text(msg("link_discord_cmd", "In Discord, run: /link {code}", Map.of("code", code)), NamedTextColor.GRAY));
+                    p.get().sendMessage(Component.text(msg("link_waiting_confirm", "You will get a confirmation here once linked."), NamedTextColor.GRAY));
 
                     startPollingForAccess(uuid);
                 }).schedule();
@@ -772,7 +771,7 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
     }
 
     // =========================
-    
+
     // =========================
     // COMMAND: /friend
     // =========================
@@ -782,7 +781,7 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
         public void execute(Invocation invocation) {
             CommandSource src = invocation.source();
             if (!(src instanceof Player player)) {
-                src.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                src.sendMessage(Component.text(msg("players_only", "Players only."), NamedTextColor.RED));
                 return;
             }
             if (!enableSocial) {
@@ -960,7 +959,7 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
         public void execute(Invocation invocation) {
             CommandSource src = invocation.source();
             if (!(src instanceof Player player)) {
-                src.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                src.sendMessage(Component.text(msg("players_only", "Players only."), NamedTextColor.RED));
                 return;
             }
             if (!enableSocial) {
@@ -1141,9 +1140,9 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
                         : CompletableFuture.completedFuture(null);
 
                 leaderFuture.whenComplete((leaderUuid, ex) -> {
+                    final UUID resolvedLeaderUuid = (ex == null) ? leaderUuid : null;
                     proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                         if (proxy.getPlayer(self).isEmpty()) return;
-                        if (ex != null) leaderUuid = null;
 
                         socialPartyInvitesAsync(self).whenComplete((invObj, ex2) -> {
                             proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
@@ -1162,9 +1161,9 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
                                     String pid = jsonStr(o, "party_id", "");
                                     String l = jsonStr(o, "leader_uuid", "");
                                     if (pid.isBlank()) continue;
-                                    if (leaderUuid == null) { partyId = pid; break; }
+                                    if (resolvedLeaderUuid == null) { partyId = pid; break; }
                                     try {
-                                        if (UUID.fromString(l).equals(leaderUuid)) { partyId = pid; break; }
+                                        if (UUID.fromString(l).equals(resolvedLeaderUuid)) { partyId = pid; break; }
                                     } catch (Exception ignored) {}
                                 }
 
@@ -1226,7 +1225,7 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
         public void execute(Invocation invocation) {
             CommandSource src = invocation.source();
             if (!(src instanceof Player player)) {
-                src.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                src.sendMessage(Component.text(msg("players_only", "Players only."), NamedTextColor.RED));
                 return;
             }
             if (!enableSocial) {
@@ -1314,7 +1313,7 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
                 if (st != null) {
                     try { st.task.cancel(); } catch (Exception ignored) {}
                 }
-                p.get().sendMessage(Component.text("⌛ Link timed out. Run /link again if needed.", NamedTextColor.YELLOW));
+                p.get().sendMessage(Component.text(msg("link_timed_out", "⌛ Link timed out. Run /link again if needed."), NamedTextColor.YELLOW));
                 return;
             }
 
@@ -1342,11 +1341,9 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
                     refreshAccessAsync(uuid, survivalServer, false);
 
                     // Tell the player.
-                    p2.get().sendMessage(Component.text("✅ Linked!", NamedTextColor.GREEN));
+                    p2.get().sendMessage(Component.text(msg("linked_success", "✅ Linked!"), NamedTextColor.GREEN));
                     // If the server is in maintenance, the next /survival will show the reason.
-                    p2.get().sendMessage(Component.text("Use ", NamedTextColor.GRAY)
-                            .append(Component.text("/survival", NamedTextColor.AQUA))
-                            .append(Component.text(" to join.", NamedTextColor.GRAY)));
+                    p2.get().sendMessage(Component.text(msg("use_survival", "Use /survival to join."), NamedTextColor.GRAY));
                 }).schedule();
             });
 
@@ -1696,13 +1693,6 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
     // =========================
 
     private CompletableFuture<AccessDecision> checkAccessAsync(UUID uuid, String serverName) {
-        if (cloudCircuitOpen()) {
-            CachedDecision cd = accessCache.get(uuid);
-            if (cd != null && cd.expiresAtMs() > System.currentTimeMillis()) {
-                return CompletableFuture.completedFuture(new AccessDecision(cd.allowed(), cd.maintenance()));
-            }
-            return CompletableFuture.completedFuture(new AccessDecision(false, false));
-        }
         String path = renderPath(accessCheckPathTemplate, uuid, serverName);
         byte[] body = new byte[0];
 
@@ -1715,7 +1705,6 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
 
         return http.sendAsync(req, HttpResponse.BodyHandlers.ofString())
                 .thenApply(res -> {
-                    cloudNoteSuccess();
                     if (res.statusCode() != 200) return new AccessDecision(false, false);
                     JsonObject obj = JsonParser.parseString(res.body()).getAsJsonObject();
                     boolean allowed = jsonBool(obj, "allowed", false)
@@ -1724,11 +1713,10 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
                     boolean maintenance = jsonBool(obj, "maintenance", false);
                     return new AccessDecision(allowed, maintenance);
                 })
-                .exceptionally(ignored -> { cloudNoteFailure(); return new AccessDecision(false, false); });
+                .exceptionally(ignored -> new AccessDecision(false, false));
     }
 
     private CompletableFuture<Boolean> checkLinkStatusAsync(UUID uuid) {
-        if (cloudCircuitOpen()) return CompletableFuture.completedFuture(false);
         String path = renderPath(linkStatusPathTemplate, uuid, survivalServer);
         byte[] body = new byte[0];
 
@@ -1741,14 +1729,13 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
 
         return http.sendAsync(req, HttpResponse.BodyHandlers.ofString())
                 .thenApply(res -> {
-                    if (res.statusCode() != 200) { cloudNoteFailure(); return false; }
-                    cloudNoteSuccess();
+                    if (res.statusCode() != 200) return false;
                     JsonObject obj = JsonParser.parseString(res.body()).getAsJsonObject();
                     return jsonBool(obj, "survival_access", false)
                             || jsonBool(obj, "linked", false)
                             || jsonBool(obj, "allowed", false);
                 })
-                .exceptionally(ignored -> { cloudNoteFailure(); return false; });
+                .exceptionally(ignored -> false);
     }
 
     private CompletableFuture<String> createLinkCodeAsync(UUID uuid, String ign) {
@@ -1870,19 +1857,6 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
         return p;
     }
 
-    private static String escapePath(String s) {
-        if (s == null) return "";
-        String cleaned = s.replace("..", "")
-                .replace("/", "")
-                .replace("\\", "")
-                .trim();
-        try {
-            return java.net.URLEncoder.encode(cleaned, StandardCharsets.UTF_8).replace("+", "%20");
-        } catch (Exception ignored) {
-            return cleaned.replace(" ", "");
-        }
-    }
-
     // =========================
     // SIGNATURE v2
     // =========================
@@ -1938,6 +1912,23 @@ private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
         StringBuilder sb = new StringBuilder(b.length * 2);
         for (byte v : b) sb.append(String.format("%02x", v));
         return sb.toString();
+    }
+
+
+    private static String forceHttpsBaseUrl(String input) {
+        if (input == null || input.isBlank()) return "https://127.0.0.1:8765";
+        if (input.regionMatches(true, 0, "http://", 0, 7)) {
+            return "https://" + input.substring(7);
+        }
+        return input;
+    }
+
+    private static String escapePath(String s) {
+        try {
+            return java.net.URLEncoder.encode(s == null ? "" : s, StandardCharsets.UTF_8);
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     private static String escapeJson(String s) {

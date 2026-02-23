@@ -8,6 +8,7 @@ Velocity edge plugin for Orbis Cloud integration.
 - Bridges maintenance/social state from Cloud to network edge.
 
 ## Build hardening
+- Canonical source is `orbis-velocity-link/src/*`; duplicated nested tree is intentionally kept synchronized to avoid merge conflicts.
 - Build enforces a legacy scheduler guardrail task (`forbidLegacySchedulers`) during `compileJava` and `check`.
 - Signature helper methods are hardened to avoid method-signature drift during signed-request/config-signing changes.
 

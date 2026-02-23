@@ -771,7 +771,7 @@ public final class OrbisProxyLink {
     }
 
     // =========================
-    
+
     // =========================
     // COMMAND: /friend
     // =========================
@@ -1914,7 +1914,7 @@ public final class OrbisProxyLink {
         return sb.toString();
     }
 
-    
+
     private static String forceHttpsBaseUrl(String input) {
         if (input == null || input.isBlank()) return "https://127.0.0.1:8765";
         if (input.regionMatches(true, 0, "http://", 0, 7)) {
