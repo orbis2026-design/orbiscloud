@@ -98,3 +98,12 @@ messages:
   maintenanceUpdating: "&7Updating maintenance mode..."
   maintenanceState: "&bMaintenance&7 for &f{server}&7: {state}"
   maintenanceFailure: "&cMaintenance update failed: &7{error}"
+
+# Signed control-plane config bundle
+configSigningKeyId: "config-v1"
+configSigningSecret: "CHANGE_ME_TO_MATCH_BOT"
+configRefreshSeconds: 60
+configRefreshJitterSeconds: 5
+configEndpoints:
+  bundlePath: "/config/bundle/paper/{server}"
+  reportAppliedPath: "/config/report-applied"

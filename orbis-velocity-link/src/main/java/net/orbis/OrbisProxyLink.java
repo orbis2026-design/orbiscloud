@@ -34,6 +34,7 @@ import net.luckperms.api.node.types.InheritanceNode;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -80,6 +81,13 @@ public final class OrbisProxyLink {
     private String botBaseUrl;
     private String sharedSecret;
     private String keyId;
+    private String configSigningSecret;
+    private String configSigningKeyId;
+    private String configBundlePathTemplate;
+    private String configReportAppliedPath;
+    private int configRefreshSeconds;
+    private volatile int activeConfigVersion = 0;
+    private volatile String activeConfigHash = "";
 
     private String hubServer;
     private String survivalServer;
@@ -198,6 +206,12 @@ public final class OrbisProxyLink {
         // Optional integrations
         hookLuckPerms();
 
+        refreshConfigBundleAsync();
+        proxy.getScheduler()
+                .buildTask(this, this::refreshConfigBundleAsync)
+                .repeat(Math.max(5, configRefreshSeconds), TimeUnit.SECONDS)
+                .schedule();
+
         if (enableActionPolling) {
             // Provide Orbis Cloud with a hint about known server names.
             refreshServersCsv();
@@ -307,6 +321,12 @@ public final class OrbisProxyLink {
 
             keyId = toml.getString("key_id", "proxy");
             if (keyId == null || keyId.isBlank()) keyId = "proxy";
+
+            configSigningKeyId = toml.getString("config_signing_key_id", "config-v1");
+            configSigningSecret = toml.getString("config_signing_secret", sharedSecret);
+            configBundlePathTemplate = toml.getString("config_bundle_path_template", "/config/bundle/velocity/{server}");
+            configReportAppliedPath = toml.getString("config_report_applied_path", "/config/report-applied");
+            configRefreshSeconds = Math.toIntExact(toml.getLong("config_refresh_seconds", 60L));
 
             hubServer = toml.getString("hub_server", "lobby");
             survivalServer = toml.getString("survival_server", "survival");
@@ -1862,6 +1882,56 @@ public final class OrbisProxyLink {
     // =========================
     // SIGNATURE v2
     // =========================
+
+    private void refreshConfigBundleAsync() {
+        CompletableFuture.runAsync(() -> {
+            try {
+                String path = (configBundlePathTemplate == null ? "/config/bundle/velocity/{server}" : configBundlePathTemplate)
+                        .replace("{server}", proxyActionName == null ? "proxy" : proxyActionName);
+                HttpRequest req = signedRequest("GET", path, new byte[0]).GET().timeout(apiTimeout).build();
+                HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                if (resp.statusCode() != 200) return;
+                JsonObject bundle = JsonParser.parseString(resp.body()).getAsJsonObject();
+                if (!verifyConfigBundle(bundle)) return;
+
+                JsonObject unsigned = bundle.deepCopy();
+                unsigned.remove("signature");
+                activeConfigVersion = bundle.get("version").getAsInt();
+                activeConfigHash = sha256Hex(unsigned.toString().getBytes(StandardCharsets.UTF_8));
+                reportAppliedConfig();
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private boolean verifyConfigBundle(JsonObject bundle) throws Exception {
+        if (bundle == null || !bundle.has("signature") || !bundle.has("keyId")) return false;
+        if (!configSigningKeyId.equals(bundle.get("keyId").getAsString())) return false;
+        JsonObject unsigned = bundle.deepCopy();
+        String sig = unsigned.get("signature").getAsString();
+        unsigned.remove("signature");
+        String expected = hmacHex(configSigningSecret, sha256Hex(unsigned.toString().getBytes(StandardCharsets.UTF_8)));
+        return expected.equalsIgnoreCase(sig);
+    }
+
+    private void reportAppliedConfig() {
+        try {
+            JsonObject body = new JsonObject();
+            body.addProperty("agentType", "velocity");
+            body.addProperty("server", proxyActionName == null ? "proxy" : proxyActionName);
+            body.addProperty("nodeId", InetAddress.getLocalHost().getHostName());
+            body.addProperty("configVersion", activeConfigVersion);
+            body.addProperty("configHash", activeConfigHash);
+            body.addProperty("keyId", configSigningKeyId);
+            byte[] bodyBytes = body.toString().getBytes(StandardCharsets.UTF_8);
+            HttpRequest req = signedRequest("POST", configReportAppliedPath, bodyBytes)
+                    .timeout(apiTimeout)
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(bodyBytes))
+                    .build();
+            http.send(req, HttpResponse.BodyHandlers.discarding());
+        } catch (Exception ignored) {
+        }
+    }
 
     private HttpRequest.Builder signedRequest(String method, String pathAndQuery, byte[] bodyBytes) throws Exception {
         String m = method.toUpperCase(Locale.ROOT);
