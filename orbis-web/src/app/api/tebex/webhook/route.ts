@@ -5,17 +5,53 @@ import { verifyTebexSignature } from "@/lib/tebex/webhook";
 import { generateTraceId } from "@/lib/control-dashboard";
 
 function signatureFromHeaders(req: Request): string | null {
-  return req.headers.get("x-signature") || req.headers.get("X-Signature") || req.headers.get("x-tebex-signature");
+  return (
+    req.headers.get("x-signature") ||
+    req.headers.get("X-Signature") ||
+    req.headers.get("x-tebex-signature")
+  );
 }
 
 function deriveIdempotencyKey(payload: any, rawBody: string): string {
-  const preferred = String(payload?.id || payload?.event_id || payload?.transaction_id || "").trim();
+  const preferred = String(
+    payload?.id || payload?.event_id || payload?.transaction_id || "",
+  ).trim();
   if (preferred) return preferred;
   return rawBody;
 }
 
 function deriveEventType(payload: any): string {
   return String(payload?.type || payload?.event_type || payload?.event || "unknown");
+}
+
+function receiverCandidates(payload: any): string[] {
+  const custom =
+    payload?.subject?.custom ??
+    payload?.subject?.custom_fields ??
+    payload?.custom ??
+    payload?.custom_fields ??
+    {};
+  const values = [
+    custom?.finalized_receiver_ign,
+    custom?.receiver_ign,
+    payload?.subject?.username,
+    payload?.username,
+  ]
+    .map((v) => String(v || "").trim())
+    .filter(Boolean);
+
+  return [...new Set(values)];
+}
+
+function finalizedReceiverIgn(payload: any): string | null {
+  const custom =
+    payload?.subject?.custom ??
+    payload?.subject?.custom_fields ??
+    payload?.custom ??
+    payload?.custom_fields ??
+    {};
+  const value = String(custom?.finalized_receiver_ign || "").trim();
+  return value || null;
 }
 
 async function logWebhookEvent(type: string, metadata: Prisma.InputJsonObject) {
@@ -27,14 +63,21 @@ export async function POST(req: Request) {
   const secret = process.env.TEBEX_WEBHOOK_SECRET;
   if (!secret) {
     await logWebhookEvent("tebex.webhook.rejected", { traceId, reason: "secret_not_configured" });
-    return NextResponse.json({ error: "Webhook secret is not configured", traceId }, { status: 500 });
+    return NextResponse.json(
+      { error: "Webhook secret is not configured", traceId },
+      { status: 500 },
+    );
   }
 
   const rawBody = await req.text();
   const sig = signatureFromHeaders(req);
 
   if (!verifyTebexSignature(rawBody, secret, sig)) {
-    await logWebhookEvent("tebex.webhook.rejected", { traceId, reason: "signature_invalid", signaturePresent: Boolean(sig) });
+    await logWebhookEvent("tebex.webhook.rejected", {
+      traceId,
+      reason: "signature_invalid",
+      signaturePresent: Boolean(sig),
+    });
     return NextResponse.json({ error: "Invalid signature", traceId }, { status: 401 });
   }
 
@@ -46,12 +89,30 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid JSON", traceId }, { status: 400 });
   }
 
+  const finalizedIgn = finalizedReceiverIgn(payload);
+  const candidates = receiverCandidates(payload);
+  if (!finalizedIgn || candidates.length > 1) {
+    await logWebhookEvent("tebex.webhook.rejected", {
+      traceId,
+      reason: !finalizedIgn ? "missing_finalized_receiver_ign" : "ambiguous_receiver_ign",
+      receiverCandidates: candidates,
+    });
+    return NextResponse.json({ error: "Ambiguous receiver payload", traceId }, { status: 400 });
+  }
+
   const idempotencyKey = deriveIdempotencyKey(payload, rawBody);
   const eventType = deriveEventType(payload);
 
   const existing = await prisma.tebexEvent.findUnique({ where: { idempotencyKey } });
   if (existing) {
-    await logWebhookEvent("tebex.webhook.accepted", { traceId, duplicate: true, eventType, idempotencyKey, eventId: existing.id });
+    await logWebhookEvent("tebex.webhook.accepted", {
+      traceId,
+      duplicate: true,
+      eventType,
+      idempotencyKey,
+      eventId: existing.id,
+      finalizedIgn,
+    });
     return NextResponse.json({ ok: true, duplicate: true, id: existing.id, traceId });
   }
 
@@ -67,7 +128,14 @@ export async function POST(req: Request) {
     select: { id: true },
   });
 
-  await logWebhookEvent("tebex.webhook.accepted", { traceId, duplicate: false, eventType, idempotencyKey, eventId: row.id });
+  await logWebhookEvent("tebex.webhook.accepted", {
+    traceId,
+    duplicate: false,
+    eventType,
+    idempotencyKey,
+    eventId: row.id,
+    finalizedIgn,
+  });
 
   return NextResponse.json({ ok: true, id: row.id, traceId });
 }
