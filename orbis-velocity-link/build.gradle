@@ -57,6 +57,10 @@ tasks.withType(ProcessResources).configureEach {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
 
+tasks.withType(Jar).configureEach {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+
 tasks.register('forbidLegacySchedulers') {
     group = 'verification'
     description = 'Fails build when legacy scheduler APIs are used in source.'
