@@ -1954,8 +1954,12 @@ public final class OrbisProxyLink {
     }
 
     private String hmacHex(String msg) throws Exception {
+        return hmacHex(sharedSecret, msg);
+    }
+
+    private String hmacHex(String secret, String msg) throws Exception {
         Mac mac = Mac.getInstance("HmacSHA256");
-        mac.init(new SecretKeySpec(sharedSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
         return bytesToHex(mac.doFinal(msg.getBytes(StandardCharsets.UTF_8)));
     }
 
