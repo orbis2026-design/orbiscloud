@@ -85,3 +85,16 @@ joinGate:
   failClosed: false
   cacheSeconds: 10
   kickMessage: "Server is under maintenance."
+
+
+messages:
+  prefix: "&8[&bOrbis&8]&r "
+  orbisagentUsage: "&bOrbisAgent&7: /orbisagent <reload|health|ping>"
+  reloaded: "&aReloaded OrbisPaperAgent config."
+  pong: "&aPong. serverName=&f{server}"
+  healthTitle: "&bOrbisAgent Health"
+  unknownSubcommand: "&cUnknown subcommand."
+  maintenanceUsage: "&cUsage: /maintenance [status|on|off|toggle] [reason...]"
+  maintenanceUpdating: "&7Updating maintenance mode..."
+  maintenanceState: "&bMaintenance&7 for &f{server}&7: {state}"
+  maintenanceFailure: "&cMaintenance update failed: &7{error}"

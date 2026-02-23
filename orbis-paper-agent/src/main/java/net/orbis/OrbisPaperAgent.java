@@ -84,6 +84,17 @@ private List<String> denyPrefixes = List.of();
     private int joinGateCacheSeconds;
     private String joinGateKickMessage;
 
+    private String messagePrefix;
+    private String msgOrbisagentUsage;
+    private String msgReloaded;
+    private String msgPong;
+    private String msgHealthTitle;
+    private String msgUnknownSubcommand;
+    private String msgMaintenanceUsage;
+    private String msgMaintenanceUpdating;
+    private String msgMaintenanceState;
+    private String msgMaintenanceFailure;
+
     private final Map<java.util.UUID, AccessCacheEntry> joinAccessCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     private List<String> capabilities = List.of();
@@ -197,6 +208,17 @@ private List<String> denyPrefixes = List.of();
         this.joinGateFailClosed = getConfig().getBoolean("joinGate.failClosed", false);
         this.joinGateCacheSeconds = clamp(getConfig().getInt("joinGate.cacheSeconds", 10), 0, 120);
         this.joinGateKickMessage = getConfig().getString("joinGate.kickMessage", "Server is under maintenance.");
+
+        this.messagePrefix = getConfig().getString("messages.prefix", "&8[&bOrbis&8]&r ");
+        this.msgOrbisagentUsage = getConfig().getString("messages.orbisagentUsage", "&bOrbisAgent&7: /orbisagent <reload|health|ping>");
+        this.msgReloaded = getConfig().getString("messages.reloaded", "&aReloaded OrbisPaperAgent config.");
+        this.msgPong = getConfig().getString("messages.pong", "&aPong. serverName=&f{server}");
+        this.msgHealthTitle = getConfig().getString("messages.healthTitle", "&bOrbisAgent Health");
+        this.msgUnknownSubcommand = getConfig().getString("messages.unknownSubcommand", "&cUnknown subcommand.");
+        this.msgMaintenanceUsage = getConfig().getString("messages.maintenanceUsage", "&cUsage: /maintenance [status|on|off|toggle] [reason...]");
+        this.msgMaintenanceUpdating = getConfig().getString("messages.maintenanceUpdating", "&7Updating maintenance mode...");
+        this.msgMaintenanceState = getConfig().getString("messages.maintenanceState", "&bMaintenance&7 for &f{server}&7: {state}");
+        this.msgMaintenanceFailure = getConfig().getString("messages.maintenanceFailure", "&cMaintenance update failed: &7{error}");
 
         List<String> caps = lowerList(getConfig().getStringList("capabilities"));
         if (caps.isEmpty()) caps = defaultCapabilities();
@@ -673,7 +695,7 @@ boolean ok = fut.get(commandTimeoutSeconds, TimeUnit.SECONDS);
 
     private boolean handleOrbisAgent(CommandSender sender, String[] args) {
         if (args.length == 0) {
-            sender.sendMessage(color("&bOrbisAgent&7: /orbisagent <reload|health|ping>"));
+            sender.sendMessage(msg(msgOrbisagentUsage));
             return true;
         }
 
@@ -681,15 +703,15 @@ boolean ok = fut.get(commandTimeoutSeconds, TimeUnit.SECONDS);
         switch (sub) {
             case "reload" -> {
                 reloadAgentConfig();
-                sender.sendMessage(color("&aReloaded OrbisPaperAgent config."));
+                sender.sendMessage(msg(msgReloaded));
                 return true;
             }
             case "ping" -> {
-                sender.sendMessage(color("&aPong. serverName=&f" + serverName));
+                sender.sendMessage(msg(msgPong, Map.of("server", serverName)));
                 return true;
             }
             case "health" -> {
-                sender.sendMessage(color("&bOrbisAgent Health"));
+                sender.sendMessage(msg(msgHealthTitle));
                 sender.sendMessage(color("&7server: &f" + serverName));
                 sender.sendMessage(color("&7last poll attempt: &f" + fmtAgo(lastPollAttemptMs)));
                 sender.sendMessage(color("&7last poll success: &f" + fmtAgo(lastPollSuccessMs)));
@@ -702,14 +724,14 @@ boolean ok = fut.get(commandTimeoutSeconds, TimeUnit.SECONDS);
             }
         }
 
-        sender.sendMessage(color("&cUnknown subcommand."));
+        sender.sendMessage(msg(msgUnknownSubcommand));
         return true;
     }
 
     private boolean handleMaintenance(CommandSender sender, String[] args) {
         String mode = (args.length >= 1) ? args[0].toLowerCase(Locale.ROOT) : "status";
         if (!(mode.equals("status") || mode.equals("on") || mode.equals("off") || mode.equals("toggle"))) {
-            sender.sendMessage(color("&cUsage: /maintenance [status|on|off|toggle] [reason...]"));
+            sender.sendMessage(msg(msgMaintenanceUsage));
             return true;
         }
 
@@ -726,7 +748,7 @@ boolean ok = fut.get(commandTimeoutSeconds, TimeUnit.SECONDS);
         String finalReason = reason;
         String finalActorUuid = actorUuid;
 
-        sender.sendMessage(color("&7Updating maintenance mode..."));
+        sender.sendMessage(msg(msgMaintenanceUpdating));
 
         OrbisSchedulers.runAsyncNow(this, () -> {
             try {
@@ -753,11 +775,13 @@ boolean ok = fut.get(commandTimeoutSeconds, TimeUnit.SECONDS);
                 JsonObject out = JsonParser.parseString(resp.body()).getAsJsonObject();
                 boolean maint = out.has("maintenance") && out.get("maintenance").getAsBoolean();
 
-                String msg = "&bMaintenance&7 for &f" + serverName + "&7: " + (maint ? "&aON" : "&cOFF");
-                OrbisSchedulers.runGlobalNow(this, () -> sender.sendMessage(color(msg)));
+                String state = maint ? "&aON" : "&cOFF";
+                String okMessage = msg(msgMaintenanceState, Map.of("server", serverName, "state", state));
+                OrbisSchedulers.runGlobalNow(this, () -> sender.sendMessage(okMessage));
 
             } catch (Exception e) {
-                OrbisSchedulers.runGlobalNow(this, () -> sender.sendMessage(color("&cMaintenance update failed: &7" + e.getMessage())));
+                String errMessage = msg(msgMaintenanceFailure, Map.of("error", e.getMessage() == null ? "unknown" : e.getMessage()));
+                OrbisSchedulers.runGlobalNow(this, () -> sender.sendMessage(errMessage));
             }
         });
 
@@ -1089,6 +1113,15 @@ private List<String> defaultCapabilities() {
             out = out.replace("{" + k + "}", v);
         }
         return out;
+    }
+
+    private String msg(String template) {
+        return msg(template, Map.of());
+    }
+
+    private String msg(String template, Map<String, String> placeholders) {
+        String merged = applyPlaceholders(template == null ? "" : template, placeholders);
+        return color((messagePrefix == null ? "" : messagePrefix) + merged);
     }
 
     private static String color(String s) {
