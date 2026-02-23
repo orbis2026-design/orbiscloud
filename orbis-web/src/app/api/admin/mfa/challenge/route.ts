@@ -1,11 +1,11 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
-import { requireRole } from "@/lib/session";
+import { requireOwnerIdentity } from "@/lib/session";
 import { prisma } from "@/lib/db";
 import { auditLog } from "@/lib/audit";
 
 export async function POST() {
-  const session = await requireRole(["ADMIN"]);
+  const session = await requireOwnerIdentity();
   const methods = await prisma.mfaMethod.findMany({
     where: { userId: session.user!.id, metadata: { path: ["verified"], equals: true } },
     select: { id: true, type: true, createdAt: true, lastUsedAt: true },

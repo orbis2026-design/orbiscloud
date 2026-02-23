@@ -60,3 +60,23 @@ In the Discord application for Orbis Web:
 ## MFA/privilege-session behavior in partial DB deployments
 
 When Prisma client is generated without the `privilegeSession` model delegate, MFA privilege checks now fail closed (no active privilege session) instead of throwing runtime errors.
+
+## Owner access control environment variables
+
+Owner routes and owner-sensitive actions now use a single MFA-backed authorization model.
+
+Required:
+
+- `ORBIS_OWNER_DISCORD_IDS` — comma-separated Discord user IDs allowed to access `/owner` and owner-sensitive actions.
+
+Recommended:
+
+- `OWNER_ALLOWED_IPS` — optional comma-separated source IP allowlist for owner routes/actions.
+- `OWNER_MAX_RISK_SCORE` — maximum accepted numeric value from `x-orbis-risk-score` before owner access is denied.
+- `MFA_ENCRYPTION_KEY` — key material used to encrypt/decrypt MFA secrets (falls back to `AUTH_SECRET` if unset).
+
+Deprecated/removed for owner step-up:
+
+- `OWNER_STEP_UP_CODE`
+- `ORBIS_OWNER_STEP_UP_CODE`
+- `ORBIS_OWNER_STEP_UP_SECRET`

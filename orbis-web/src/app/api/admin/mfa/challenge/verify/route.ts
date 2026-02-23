@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { z } from "zod";
-import { requireRole } from "@/lib/session";
+import { requireOwnerIdentity } from "@/lib/session";
 import { prisma } from "@/lib/db";
 import { auditLog } from "@/lib/audit";
 import { decryptSecret, sha256Text, verifyTotp } from "@/lib/mfa";
@@ -14,7 +14,7 @@ const verifySchema = z.object({
 });
 
 export async function POST(req: Request) {
-  const session = await requireRole(["ADMIN"]);
+  const session = await requireOwnerIdentity();
   const json = await req.json().catch(() => null);
   const parsed = verifySchema.safeParse(json);
   if (!parsed.success) {

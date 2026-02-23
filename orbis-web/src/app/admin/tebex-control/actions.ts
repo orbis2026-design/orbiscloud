@@ -3,8 +3,13 @@
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { auditLog } from "@/lib/audit";
-import { activateOwnerStepUp, requireOwner, requireOwnerStepUp } from "@/lib/owner-control";
-import { fetchTebexPolicy, policyHash, rollbackTebexPolicy, updateTebexPolicy } from "@/lib/tebex-control";
+import { requireOwnerAccess } from "@/lib/session";
+import {
+  fetchTebexPolicy,
+  policyHash,
+  rollbackTebexPolicy,
+  updateTebexPolicy,
+} from "@/lib/tebex-control";
 
 const applySchema = z.object({
   webhookMode: z.enum(["enabled", "paused"]),
@@ -22,14 +27,8 @@ const rollbackSchema = z.object({
   confirmation: z.string().min(1),
 });
 
-export async function activateOwnerStepUpAction(formData: FormData) {
-  const code = String(formData.get("code") ?? "");
-  await activateOwnerStepUp(code);
-  revalidatePath("/admin/tebex-control");
-}
-
 export async function applyTebexPolicyAction(formData: FormData) {
-  const session = await requireOwnerStepUp();
+  const session = await requireOwnerAccess({ destructive: true });
   const parsed = applySchema.safeParse({
     webhookMode: formData.get("webhookMode"),
     strictUuidRequired: formData.get("strictUuidRequired"),
@@ -49,7 +48,9 @@ export async function applyTebexPolicyAction(formData: FormData) {
   const before = await fetchTebexPolicy(accessToken);
   const cooldownRemaining = Math.max(
     0,
-    Number(before.policy.updated_at ?? 0) + Number(before.policy.cooldown_seconds ?? 0) - Math.floor(Date.now() / 1000),
+    Number(before.policy.updated_at ?? 0) +
+      Number(before.policy.cooldown_seconds ?? 0) -
+      Math.floor(Date.now() / 1000),
   );
   if (cooldownRemaining > 0) throw new Error(`Cooldown active (${cooldownRemaining}s remaining)`);
 
@@ -85,7 +86,7 @@ export async function applyTebexPolicyAction(formData: FormData) {
 }
 
 export async function rollbackTebexPolicyAction(formData: FormData) {
-  const session = await requireOwnerStepUp();
+  const session = await requireOwnerAccess({ destructive: true });
   const parsed = rollbackSchema.safeParse({
     reason: formData.get("reason"),
     ticketId: formData.get("ticketId"),
@@ -125,7 +126,7 @@ export async function rollbackTebexPolicyAction(formData: FormData) {
 }
 
 export async function getPolicyForPage() {
-  const session = await requireOwner();
+  const session = await requireOwnerAccess();
   const accessToken = String((session as any).accessToken ?? "");
   if (!accessToken) throw new Error("Missing Discord token");
   return fetchTebexPolicy(accessToken);
