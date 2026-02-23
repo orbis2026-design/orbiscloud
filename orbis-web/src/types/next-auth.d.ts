@@ -6,11 +6,13 @@ declare module "next-auth" {
     discordId?: string;
     discordUsername?: string;
     ownerStepUpRequired?: boolean;
+    isOwner?: boolean;
     user?: {
       id: string;
       username: string;
       role: "USER" | "EDITOR" | "ADMIN";
       ownerStepUpRequired?: boolean;
+      isOwner?: boolean;
       email?: string | null;
       name?: string | null;
     };
@@ -25,5 +27,6 @@ declare module "next-auth/jwt" {
     accessToken?: string;
     discordId?: string;
     discordUsername?: string;
+    isOwner?: boolean;
   }
 }

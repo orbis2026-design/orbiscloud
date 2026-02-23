@@ -52,12 +52,16 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         if (discordId && accessToken) {
           try {
             const access = await fetchStorefrontAccess({ discordAccessToken: accessToken });
-            token.role = access.discordId === discordId && access.isAdmin ? "ADMIN" : "USER";
+            const isLinkedIdentity = access.discordId === discordId;
+            token.role = isLinkedIdentity && (access.isAdmin || access.isOwner) ? "ADMIN" : "USER";
+            token.isOwner = isLinkedIdentity ? access.isOwner : false;
           } catch {
             token.role = "USER";
+            token.isOwner = false;
           }
         } else {
           token.role = "USER";
+          token.isOwner = false;
         }
 
         token.username = token.discordUsername ?? token.username ?? "";
@@ -67,6 +71,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     },
     async session({ session, token }) {
       const role = (token as any).role;
+      const isOwner = Boolean((token as any).isOwner);
       const uid = (token as any).uid as string | undefined;
       let ownerStepUpRequired = false;
       if (role === "ADMIN" && uid) {
@@ -79,11 +84,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         (session.user as any).username = (token as any).username;
         (session.user as any).role = role;
         (session.user as any).ownerStepUpRequired = ownerStepUpRequired;
+        (session.user as any).isOwner = isOwner;
       }
       (session as any).accessToken = (token as any).accessToken;
       (session as any).discordId = (token as any).discordId;
       (session as any).discordUsername = (token as any).discordUsername;
       (session as any).ownerStepUpRequired = ownerStepUpRequired;
+      (session as any).isOwner = isOwner;
       return session;
     },
   },
