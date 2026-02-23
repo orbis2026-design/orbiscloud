@@ -9,23 +9,15 @@ import { formatOrbs } from "@/lib/orbs";
 import type { ProductRow } from "@/lib/store";
 import { addToCartAction } from "@/app/store/actions";
 import { RANKS } from "@/lib/brand";
+import { RARITY_NEON_GRADIENTS } from "@/lib/brand-gradients";
 
 const rarityBadge: Record<string, string> = {
-  common: "border-slate-400/20 bg-slate-400/10 text-slate-100",
-  uncommon: "border-emerald-400/20 bg-emerald-400/10 text-emerald-100",
-  rare: "border-sky-400/20 bg-sky-400/10 text-sky-100",
-  epic: "border-violet-400/20 bg-violet-400/10 text-violet-100",
-  mythic: "border-pink-400/20 bg-pink-400/10 text-pink-100",
-  legend: "border-amber-400/20 bg-amber-400/10 text-amber-100",
-};
-
-const rarityGradient: Record<string, { from: string; to: string }> = {
-  common: { from: "#64748b", to: "#94a3b8" },
-  uncommon: { from: "#10b981", to: "#34d399" },
-  rare: { from: "#38bdf8", to: "#6366f1" },
-  epic: { from: "#8b5cf6", to: "#c084fc" },
-  mythic: { from: "#ec4899", to: "#fb7185" },
-  legend: { from: "#f59e0b", to: "#f97316" },
+  common: "border-indigo-300/50 bg-indigo-200/20 text-indigo-50",
+  uncommon: "border-emerald-300/50 bg-emerald-300/20 text-emerald-50",
+  rare: "border-cyan-300/50 bg-cyan-300/20 text-cyan-50",
+  epic: "border-fuchsia-300/50 bg-fuchsia-300/20 text-fuchsia-50",
+  mythic: "border-pink-300/50 bg-pink-300/20 text-pink-50",
+  legend: "border-amber-300/50 bg-amber-300/20 text-amber-50",
 };
 
 export function ProductCard({
@@ -46,16 +38,18 @@ export function ProductCard({
     return key ? RANKS[key] : null;
   }, [product.title]);
 
-  const baseGradient = rankStyle ?? rarityGradient[product.rarity] ?? rarityGradient.rare;
+  const rarityStops = RARITY_NEON_GRADIENTS[product.rarity] ?? RARITY_NEON_GRADIENTS.rare;
+  const baseGradient = rankStyle ? [rankStyle.from, rankStyle.to, rankStyle.to] : rarityStops;
+
   const cardStyle = {
-    borderColor: `${baseGradient.from}aa`,
-    background: `linear-gradient(155deg, ${baseGradient.from}66 0%, ${baseGradient.to}42 100%)`,
-    boxShadow: `inset 0 0 0 1px ${baseGradient.to}22`,
+    borderColor: `${baseGradient[0]}d9`,
+    background: `linear-gradient(155deg, ${baseGradient[0]}55 0%, ${baseGradient[1]}44 48%, ${(baseGradient[2] ?? baseGradient[0])}3a 100%)`,
+    boxShadow: `0 18px 50px ${baseGradient[0]}22, inset 0 0 0 1px ${baseGradient[1]}55`,
   };
 
   return (
     <Card
-      className={featured ? "border-white/20 bg-white/[0.05]" : "cursor-pointer"}
+      className={featured ? "border-white/35 bg-white/[0.09]" : "cursor-pointer"}
       style={cardStyle}
       role="button"
       tabIndex={0}
@@ -68,9 +62,9 @@ export function ProductCard({
       }}
     >
       <CardContent className="flex h-full flex-col">
-        <div className="mb-3 overflow-hidden rounded-xl border border-white/10 bg-black/20">
+        <div className="mb-3 overflow-hidden rounded-xl border border-white/20 bg-black/35">
           {product.imageUrl ? (
-            <img src={product.imageUrl} alt={product.title} className="h-36 w-full object-cover" loading="lazy" />
+            <img src={product.imageUrl} alt={product.title} className="h-36 w-full object-cover saturate-150" loading="lazy" />
           ) : (
             <div className="px-3 py-2 text-[11px] uppercase tracking-wide text-white/55">
               Image / Icon / Banner / Logo / Product placeholder
@@ -80,18 +74,23 @@ export function ProductCard({
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="text-lg font-semibold">{product.title}</div>
-            {product.blurb ? <div className="mt-1 text-sm text-white/60">{product.blurb}</div> : null}
+            {product.blurb ? <div className="mt-1 text-sm text-white/70">{product.blurb}</div> : null}
           </div>
           <Badge
             className={badgeCls}
-            style={rankStyle ? { background: `linear-gradient(90deg, ${rankStyle.from}40, ${rankStyle.to}40)` } : undefined}
+            style={{
+              background: `linear-gradient(110deg, ${baseGradient[0]}66, ${baseGradient[1]}66, ${(baseGradient[2] ?? baseGradient[0])}66)`,
+              color: "#f8fafc",
+              textShadow: `0 0 14px ${baseGradient[1]}, 0 0 28px ${(baseGradient[2] ?? baseGradient[0])}`,
+              boxShadow: `0 0 0 1px ${baseGradient[0]}99 inset, 0 0 16px ${baseGradient[1]}66`,
+            }}
           >
             {product.rarity.toUpperCase()}
           </Badge>
         </div>
 
         <div className="mt-4 flex items-center justify-between">
-          <div className="text-sm text-white/60">Price</div>
+          <div className="text-sm text-white/65">Price</div>
           <div className="text-base font-semibold">{formatOrbs(product.orbsPrice, currencySymbol)}</div>
         </div>
 
@@ -109,12 +108,12 @@ export function ProductCard({
         </div>
 
         {showDetails ? (
-          <div className="mt-4 rounded-xl border border-white/10 bg-black/20 p-3">
+          <div className="mt-4 rounded-xl border border-white/15 bg-slate-950/60 p-3">
             <Lore lines={product.lore} />
           </div>
         ) : null}
 
-        <div className="mt-auto pt-3 text-xs text-white/35">
+        <div className="mt-auto pt-3 text-xs text-white/45">
           Delivery: instant (or queue-based). Refunds require staff review.
         </div>
       </CardContent>
