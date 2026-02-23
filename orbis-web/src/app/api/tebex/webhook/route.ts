@@ -1,6 +1,8 @@
+import type { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { verifyTebexSignature } from "@/lib/tebex/webhook";
+import { generateTraceId } from "@/lib/control-dashboard";
 
 function signatureFromHeaders(req: Request): string | null {
   return req.headers.get("x-signature") || req.headers.get("X-Signature") || req.headers.get("x-tebex-signature");
@@ -16,24 +18,32 @@ function deriveEventType(payload: any): string {
   return String(payload?.type || payload?.event_type || payload?.event || "unknown");
 }
 
+async function logWebhookEvent(type: string, metadata: Prisma.InputJsonObject) {
+  await prisma.siteEvent.create({ data: { type, metadata } });
+}
+
 export async function POST(req: Request) {
+  const traceId = generateTraceId("tebex");
   const secret = process.env.TEBEX_WEBHOOK_SECRET;
   if (!secret) {
-    return NextResponse.json({ error: "Webhook secret is not configured" }, { status: 500 });
+    await logWebhookEvent("tebex.webhook.rejected", { traceId, reason: "secret_not_configured" });
+    return NextResponse.json({ error: "Webhook secret is not configured", traceId }, { status: 500 });
   }
 
   const rawBody = await req.text();
   const sig = signatureFromHeaders(req);
 
   if (!verifyTebexSignature(rawBody, secret, sig)) {
-    return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
+    await logWebhookEvent("tebex.webhook.rejected", { traceId, reason: "signature_invalid", signaturePresent: Boolean(sig) });
+    return NextResponse.json({ error: "Invalid signature", traceId }, { status: 401 });
   }
 
   let payload: any = null;
   try {
     payload = JSON.parse(rawBody);
   } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    await logWebhookEvent("tebex.webhook.rejected", { traceId, reason: "invalid_json" });
+    return NextResponse.json({ error: "Invalid JSON", traceId }, { status: 400 });
   }
 
   const idempotencyKey = deriveIdempotencyKey(payload, rawBody);
@@ -41,7 +51,8 @@ export async function POST(req: Request) {
 
   const existing = await prisma.tebexEvent.findUnique({ where: { idempotencyKey } });
   if (existing) {
-    return NextResponse.json({ ok: true, duplicate: true, id: existing.id });
+    await logWebhookEvent("tebex.webhook.accepted", { traceId, duplicate: true, eventType, idempotencyKey, eventId: existing.id });
+    return NextResponse.json({ ok: true, duplicate: true, id: existing.id, traceId });
   }
 
   const row = await prisma.tebexEvent.create({
@@ -56,5 +67,7 @@ export async function POST(req: Request) {
     select: { id: true },
   });
 
-  return NextResponse.json({ ok: true, id: row.id });
+  await logWebhookEvent("tebex.webhook.accepted", { traceId, duplicate: false, eventType, idempotencyKey, eventId: row.id });
+
+  return NextResponse.json({ ok: true, id: row.id, traceId });
 }

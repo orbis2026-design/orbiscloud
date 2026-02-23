@@ -308,12 +308,13 @@ private void drainCommandQueueTick() {
                 int id = a.has("id") ? a.get("id").getAsInt() : 0;
                 String type = a.has("type") ? a.get("type").getAsString() : "";
                 JsonObject payload = a.has("payload") && a.get("payload").isJsonObject() ? a.getAsJsonObject("payload") : new JsonObject();
+                String traceId = getString(payload, "trace_id", getString(a, "trace_id", ""));
 
                 if (id <= 0) continue;
 
                 // Idempotency: if already executed, just ACK again.
                 if (executed.contains(id)) {
-                    ackAction(id, true, null, "already executed");
+                    ackAction(id, true, null, "already executed", traceId);
                     continue;
                 }
 
@@ -327,7 +328,7 @@ private void drainCommandQueueTick() {
                 // Record handled id before acking so we never double-exec on ack failures.
                 executed.add(id);
 
-                ackAction(id, res.ok, res.error, res.result);
+                ackAction(id, res.ok, res.error, res.result, traceId);
             }
 
         } catch (Exception e) {
@@ -618,13 +619,14 @@ boolean ok = fut.get(commandTimeoutSeconds, TimeUnit.SECONDS);
         return fut.get(10, TimeUnit.SECONDS);
     }
 
-    private void ackAction(int id, boolean ok, String error, String result) {
+    private void ackAction(int id, boolean ok, String error, String result, String traceId) {
         try {
             JsonObject body = new JsonObject();
             body.addProperty("id", id);
             body.addProperty("ok", ok);
             if (error != null && !error.isEmpty()) body.addProperty("error", trim(error, 500));
             if (result != null && !result.isEmpty()) body.addProperty("result", trim(result, 1000));
+            if (traceId != null && !traceId.isBlank()) body.addProperty("trace_id", trim(traceId, 120));
 
             byte[] bytes = gson.toJson(body).getBytes(StandardCharsets.UTF_8);
             URI uri = URI.create(botBaseUrl + "/actions/ack");

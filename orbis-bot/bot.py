@@ -647,6 +647,9 @@ async def _tebex_queue_server_actions(server_actions: list[dict[str, Any]], ctx:
                 continue
             payload2["command"] = cmd
 
+        if ctx.get("trace_id"):
+            payload2["trace_id"] = str(ctx.get("trace_id"))
+
         try:
             action_id = await enqueue_action(server, typ, payload2, created_by=None)
             if action_id:
@@ -729,6 +732,7 @@ async def process_tebex_payment_completed(event_id: str, payment: dict[str, Any]
             role_status = "no_link"
 
         ctx = {
+            "trace_id": f"tebex_{event_id}",
             "ign": ign or "",
             "uuid": uuid or "",
             "discord_id": str(discord_id or ""),
@@ -2419,10 +2423,13 @@ async def lease_actions(server: str, leased_by: str, limit: int) -> list[dict[st
 
     out = []
     for r in rows:
+        payload = json.loads(r["payload_json"])
+        trace_id = payload.get("trace_id") if isinstance(payload, dict) else None
         out.append({
             "id": int(r["id"]),
             "type": r["type"],
-            "payload": json.loads(r["payload_json"]),
+            "payload": payload,
+            "trace_id": trace_id,
         })
     return out
 
@@ -5509,6 +5516,7 @@ async def actions_ack(request: Request):
     ok = bool(body.get("ok", False))
     err = body.get("error")
     res = body.get("result")
+    trace_id = str(body.get("trace_id") or "").strip()
     if not action_id:
         raise HTTPException(400, "Missing id")
 
@@ -5518,13 +5526,18 @@ async def actions_ack(request: Request):
         raise HTTPException(404, "Unknown id")
     require_server_binding(request, str(row["server"]))
 
+    final_result = truncate(str(res), 1000) if res else None
+    if trace_id:
+        prefix = f"trace_id={trace_id}"
+        final_result = f"{prefix} | {final_result}" if final_result else prefix
+
     await ack_action(
         action_id,
         ok=ok,
         error=truncate(str(err), 500) if err else None,
-        result=truncate(str(res), 1000) if res else None,
+        result=final_result,
     )
-    return {"ok": True}
+    return {"ok": True, "trace_id": trace_id or None}
 
 @api.post("/tebex/webhook")
 async def tebex_webhook(request: Request):
@@ -6374,7 +6387,32 @@ async def api_status_summary(request: Request):
             }
         )
 
-    return {"ok": True, "ts": now, "servers": out}
+    queue = await db_fetchall("SELECT status, COUNT(1) AS c FROM actions GROUP BY status") if DB is not None else []
+    queue_depth = 0
+    queue_failed = 0
+    queue_done = 0
+    for r in queue or []:
+        st = str(r.get("status") or "")
+        c = int(r.get("c") or 0)
+        if st in ("pending", "leased"):
+            queue_depth += c
+        elif st == "failed":
+            queue_failed += c
+        elif st == "done":
+            queue_done += c
+
+    tebex_rows = await db_fetchall("SELECT status, COUNT(1) AS c FROM tebex_events GROUP BY status") if DB is not None else []
+    tebex_reject_reasons = {}
+    if DB is not None:
+        reason_rows = await db_fetchall("SELECT summary, COUNT(1) AS c FROM tebex_events WHERE status='rejected' GROUP BY summary ORDER BY c DESC LIMIT 12")
+        for rr in reason_rows or []:
+            tebex_reject_reasons[str(rr.get("summary") or "unknown")] = int(rr.get("c") or 0)
+
+    tebex_counts = {}
+    for r in tebex_rows or []:
+        tebex_counts[str(r.get("status") or "unknown")] = int(r.get("c") or 0)
+
+    return {"ok": True, "ts": now, "servers": out, "queue": {"depth": queue_depth, "done": queue_done, "failed": queue_failed}, "tebex": {"counts": tebex_counts, "reject_reasons": tebex_reject_reasons}}
 
 
 
