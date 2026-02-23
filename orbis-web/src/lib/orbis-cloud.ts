@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { z } from "zod";
+import { getActiveSignatureKey, readVaultSecret } from "@/lib/vault";
 
 const linkedResponseSchema = z.object({
   ok: z.boolean().optional(),
@@ -33,20 +34,25 @@ function baseUrl(): string {
   return raw.endsWith("/") ? raw.slice(0, -1) : raw;
 }
 
-function keyId(): string {
-  return process.env.ORBIS_STOREFRONT_KEY_ID?.trim() || "storefront";
-}
-
-function secret(): string {
-  return mustEnv("ORBIS_STOREFRONT_SECRET");
-}
-
 function sha256Hex(buf: Buffer): string {
   return crypto.createHash("sha256").update(buf).digest("hex");
 }
 
 function hmacHex(secretValue: string, msg: string): string {
   return crypto.createHmac("sha256", secretValue).update(msg).digest("hex");
+}
+
+async function resolveSigningMaterial(): Promise<{ keyId: string; secret: string }> {
+  const active = await getActiveSignatureKey();
+  if (active?.keyId) {
+    const secret = await readVaultSecret(`orbis.signature.${active.keyId}`);
+    return { keyId: active.keyId, secret };
+  }
+
+  return {
+    keyId: process.env.ORBIS_STOREFRONT_KEY_ID?.trim() || "storefront",
+    secret: mustEnv("ORBIS_STOREFRONT_SECRET"),
+  };
 }
 
 export function buildOrbisV2Signature(args: {
@@ -61,16 +67,20 @@ export function buildOrbisV2Signature(args: {
   return hmacHex(args.secretValue, canon);
 }
 
-export async function orbisSignedFetch(pathAndQuery: string, init: {
-  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-  body?: unknown;
-  bearerDiscordToken: string;
-  timeoutMs?: number;
-}): Promise<unknown> {
+export async function orbisSignedFetch(
+  pathAndQuery: string,
+  init: {
+    method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+    body?: unknown;
+    bearerDiscordToken: string;
+    timeoutMs?: number;
+  },
+): Promise<unknown> {
   const method = (init.method ?? "GET").toUpperCase() as "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   const bodyBytes = init.body === undefined ? Buffer.from("") : Buffer.from(JSON.stringify(init.body));
   const ts = Math.floor(Date.now() / 1000);
   const nonce = crypto.randomUUID();
+  const signing = await resolveSigningMaterial();
 
   const sig = buildOrbisV2Signature({
     ts,
@@ -78,7 +88,7 @@ export async function orbisSignedFetch(pathAndQuery: string, init: {
     method,
     pathAndQuery,
     bodyBytes,
-    secretValue: secret(),
+    secretValue: signing.secret,
   });
 
   const headers: Record<string, string> = {
@@ -87,7 +97,7 @@ export async function orbisSignedFetch(pathAndQuery: string, init: {
     "X-Orbis-Ts": String(ts),
     "X-Orbis-Nonce": nonce,
     "X-Orbis-Sig": sig,
-    "X-Orbis-KeyId": keyId(),
+    "X-Orbis-KeyId": signing.keyId,
   };
 
   const controller = new AbortController();

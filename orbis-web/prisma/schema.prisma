@@ -24,6 +24,18 @@ enum TebexEventStatus {
   FAILED
 }
 
+enum SecretRecordStatus {
+  ACTIVE
+  DISABLED
+  REVOKED
+}
+
+enum SignatureKeyStatus {
+  ACTIVE
+  ROLLING
+  REVOKED
+}
+
 model User {
   id           String   @id @default(cuid())
   email        String   @unique
@@ -172,5 +184,32 @@ model SiteEvent {
   createdAt DateTime @default(now())
 
   @@index([type])
+  @@index([createdAt])
+}
+
+model SecretRecord {
+  id         String             @id @default(cuid())
+  name       String             @unique
+  ciphertext String
+  keyVersion Int
+  checksum   String
+  scope      String
+  updatedBy  String
+  updatedAt  DateTime           @updatedAt
+  status     SecretRecordStatus @default(ACTIVE)
+
+  @@index([scope])
+  @@index([status])
+}
+
+model SignatureKeyRecord {
+  id        String             @id @default(cuid())
+  keyId     String             @unique
+  status    SignatureKeyStatus @default(ACTIVE)
+  createdAt DateTime           @default(now())
+  rotatedAt DateTime?
+  metadata  Json               @default("{}")
+
+  @@index([status])
   @@index([createdAt])
 }
