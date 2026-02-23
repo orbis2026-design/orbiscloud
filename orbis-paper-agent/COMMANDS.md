@@ -5,5 +5,4 @@
 
 Command responses use configurable message templates from `config.yml`.
 
-
-> Operational note: sensitive queue actions can now be blocked upstream when node config hash/version is stale.
+Operational note: scheduler-sensitive command execution remains on approved Folia contexts (`Global`, `Region`, `Entity`) and must never route through legacy Bukkit scheduler calls.
