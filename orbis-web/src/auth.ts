@@ -1,6 +1,7 @@
 import NextAuth from "next-auth";
 import Discord from "next-auth/providers/discord";
 import { auditLog } from "@/lib/audit";
+import { hasActivePrivilegeSession } from "@/lib/mfa";
 
 function isAdminDiscordId(discordId?: string | null) {
   if (!discordId) return false;
@@ -30,9 +31,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     async jwt({ token, user, account, profile }) {
       if (account?.provider === "discord") {
         if (account.access_token) token.accessToken = account.access_token;
-        token.discordId = typeof (profile as any)?.id === "string" ? (profile as any).id : token.discordId;
+        token.discordId =
+          typeof (profile as any)?.id === "string" ? (profile as any).id : token.discordId;
         token.discordUsername =
-          typeof (profile as any)?.username === "string" ? (profile as any).username : token.discordUsername;
+          typeof (profile as any)?.username === "string"
+            ? (profile as any).username
+            : token.discordUsername;
         token.uid = token.uid ?? `discord:${token.discordId ?? "unknown"}`;
         token.role = isAdminDiscordId(token.discordId as string | undefined) ? "ADMIN" : "USER";
         token.username = token.discordUsername ?? token.username ?? "";
@@ -41,14 +45,24 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       return token;
     },
     async session({ session, token }) {
+      const role = (token as any).role;
+      const uid = (token as any).uid as string | undefined;
+      let ownerStepUpRequired = false;
+      if (role === "ADMIN" && uid) {
+        const active = await hasActivePrivilegeSession({ userId: uid, scope: "OWNER" });
+        ownerStepUpRequired = !Boolean(active);
+      }
+
       if (session.user) {
-        (session.user as any).id = (token as any).uid;
+        (session.user as any).id = uid;
         (session.user as any).username = (token as any).username;
-        (session.user as any).role = (token as any).role;
+        (session.user as any).role = role;
+        (session.user as any).ownerStepUpRequired = ownerStepUpRequired;
       }
       (session as any).accessToken = (token as any).accessToken;
       (session as any).discordId = (token as any).discordId;
       (session as any).discordUsername = (token as any).discordUsername;
+      (session as any).ownerStepUpRequired = ownerStepUpRequired;
       return session;
     },
   },
