@@ -122,6 +122,9 @@ public final class OrbisProxyLink {
     // Optional: grant a LuckPerms group when linking completes (proxy-level)
     private String linkGrantGroup;
 
+    private String messagePrefix;
+    private Map<String, String> messages = Map.of();
+
     // Social (Cloud-backed; lightweight proxy UX)
     private boolean enableSocial;
     private String playerSessionPath;
@@ -349,6 +352,18 @@ public final class OrbisProxyLink {
             // Social (optional)
             enableSocial = Boolean.TRUE.equals(toml.getBoolean("enable_social", true));
             playerSessionPath = toml.getString("player_session_path", "/player/session");
+
+            messagePrefix = toml.getString("message_prefix", "[Orbis] ");
+            Toml msgSection = toml.getTable("messages");
+            Map<String, String> loadedMessages = new ConcurrentHashMap<>();
+            if (msgSection != null) {
+                for (Map.Entry<String, Object> e : msgSection.toMap().entrySet()) {
+                    if (e.getValue() instanceof String s && !s.isBlank()) {
+                        loadedMessages.put(e.getKey(), s);
+                    }
+                }
+            }
+            messages = Map.copyOf(loadedMessages);
             Long scs = toml.getLong("social_cache_seconds", 5L);
             socialCacheSeconds = Math.max(1, Math.min(60, scs != null ? scs.intValue() : 5));
 
@@ -427,6 +442,19 @@ public final class OrbisProxyLink {
             }
         });
     }
+    private String msg(String key, String fallback) {
+        return msg(key, fallback, Map.of());
+    }
+
+    private String msg(String key, String fallback, Map<String, String> placeholders) {
+        String raw = messages.getOrDefault(key, fallback);
+        String out = raw;
+        for (Map.Entry<String, String> e : placeholders.entrySet()) {
+            out = out.replace("{" + e.getKey() + "}", e.getValue() == null ? "" : e.getValue());
+        }
+        return (messagePrefix == null ? "" : messagePrefix) + out;
+    }
+
     // =========================
     // GATE BACKEND CONNECTIONS
     // =========================
@@ -460,7 +488,7 @@ public final class OrbisProxyLink {
 
         // No cache: route to hub (or deny) and verify asynchronously.
         routeToHubOrDeny(event);
-        player.sendMessage(Component.text("🔎 Verifying access...", NamedTextColor.GRAY));
+        player.sendMessage(Component.text(msg("verifying_access", "🔎 Verifying access..."), NamedTextColor.GRAY));
         refreshAccessAsync(uuid, targetName, true);
     }
 
@@ -482,15 +510,13 @@ public final class OrbisProxyLink {
         lastGateMsgMs.put(player.getUniqueId(), now);
 
         if (reason == GateReason.MAINTENANCE) {
-            player.sendMessage(Component.text("🛠 This server is in maintenance.", NamedTextColor.YELLOW));
-            player.sendMessage(Component.text("Staff only. Try again later.", NamedTextColor.GRAY));
+            player.sendMessage(Component.text(msg("gate_maintenance", "🛠 This server is in maintenance."), NamedTextColor.YELLOW));
+            player.sendMessage(Component.text(msg("gate_maintenance_hint", "Staff only. Try again later."), NamedTextColor.GRAY));
             return;
         }
 
-        player.sendMessage(Component.text("🔒 This server requires Discord linking.", NamedTextColor.RED));
-        player.sendMessage(Component.text("Type ", NamedTextColor.GRAY)
-                .append(Component.text("/link", NamedTextColor.AQUA))
-                .append(Component.text(" to get your code.", NamedTextColor.GRAY)));
+        player.sendMessage(Component.text(msg("gate_link_required", "🔒 This server requires Discord linking."), NamedTextColor.RED));
+        player.sendMessage(Component.text(msg("gate_link_hint", "Type /link to get your code."), NamedTextColor.GRAY));
     }
 
     // =========================
@@ -502,7 +528,7 @@ public final class OrbisProxyLink {
         public void execute(Invocation invocation) {
             CommandSource src = invocation.source();
             if (!(src instanceof Player player)) {
-                src.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                src.sendMessage(Component.text(msg("players_only", "Players only."), NamedTextColor.RED));
                 return;
             }
 
@@ -584,13 +610,13 @@ public final class OrbisProxyLink {
             Player player = (src instanceof Player p) ? p : null;
 
             if (maintenanceManagePermission == null || maintenanceManagePermission.isBlank()) {
-                src.sendMessage(Component.text("Maintenance command is not configured.", NamedTextColor.RED));
+                src.sendMessage(Component.text(msg("maintenance_not_configured", "Maintenance command is not configured."), NamedTextColor.RED));
                 return;
             }
 
             // Staff-only: require permission if invoked by a player (console is always allowed).
             if (player != null && !player.hasPermission(maintenanceManagePermission)) {
-                src.sendMessage(Component.text("No permission.", NamedTextColor.RED));
+                src.sendMessage(Component.text(msg("no_permission", "No permission."), NamedTextColor.RED));
                 return;
             }
 
@@ -631,7 +657,7 @@ public final class OrbisProxyLink {
             server = server.trim().toLowerCase(Locale.ROOT);
 
             String displayMode = mode.toUpperCase(Locale.ROOT);
-            src.sendMessage(Component.text("🛠 Maintenance " + displayMode + " → " + server, NamedTextColor.GRAY));
+            src.sendMessage(Component.text(msg("maintenance_request", "🛠 Maintenance {mode} → {server}", Map.of("mode", displayMode, "server", server)), NamedTextColor.GRAY));
 
             UUID actor = (player != null) ? player.getUniqueId() : new UUID(0L, 0L);
             CommandSource replyTo = src;
@@ -646,7 +672,7 @@ public final class OrbisProxyLink {
                     }
 
                     if (ex != null || obj == null) {
-                        replyTo.sendMessage(Component.text("⚠ Maintenance request failed.", NamedTextColor.RED));
+                        replyTo.sendMessage(Component.text(msg("maintenance_failed", "⚠ Maintenance request failed."), NamedTextColor.RED));
                         return;
                     }
 
@@ -654,14 +680,14 @@ public final class OrbisProxyLink {
                     String state = maint ? "ON" : "OFF";
 
                     if (finalMode.equals("status")) {
-                        replyTo.sendMessage(Component.text("🛠 " + finalServer + " maintenance: " + state, maint ? NamedTextColor.YELLOW : NamedTextColor.GREEN));
+                        replyTo.sendMessage(Component.text(msg("maintenance_status", "🛠 {server} maintenance: {state}", Map.of("server", finalServer, "state", state)), maint ? NamedTextColor.YELLOW : NamedTextColor.GREEN));
                         return;
                     }
 
                     // Policy changed: clear caches so joins reflect immediately.
                     accessCache.clear();
 
-                    replyTo.sendMessage(Component.text("✅ " + finalServer + " maintenance is now " + state, maint ? NamedTextColor.YELLOW : NamedTextColor.GREEN));
+                    replyTo.sendMessage(Component.text(msg("maintenance_updated", "✅ {server} maintenance is now {state}", Map.of("server", finalServer, "state", state)), maint ? NamedTextColor.YELLOW : NamedTextColor.GREEN));
                 }).schedule();
             });
         }
@@ -702,7 +728,7 @@ public final class OrbisProxyLink {
         public void execute(Invocation invocation) {
             CommandSource src = invocation.source();
             if (!(src instanceof Player player)) {
-                src.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                src.sendMessage(Component.text(msg("players_only", "Players only."), NamedTextColor.RED));
                 return;
             }
 
@@ -716,15 +742,13 @@ public final class OrbisProxyLink {
                     sendGateMessageThrottled(player, GateReason.MAINTENANCE);
                     return;
                 }
-                player.sendMessage(Component.text("✅ You already have access.", NamedTextColor.GREEN));
-                player.sendMessage(Component.text("Use ", NamedTextColor.GRAY)
-                        .append(Component.text("/survival", NamedTextColor.AQUA))
-                        .append(Component.text(" to join.", NamedTextColor.GRAY)));
+                player.sendMessage(Component.text(msg("already_has_access", "✅ You already have access."), NamedTextColor.GREEN));
+                player.sendMessage(Component.text(msg("use_survival", "Use /survival to join."), NamedTextColor.GRAY));
                 return;
             }
 
             String ign = player.getUsername();
-            player.sendMessage(Component.text("⏳ Requesting link code...", NamedTextColor.GRAY));
+            player.sendMessage(Component.text(msg("requesting_link_code", "⏳ Requesting link code..."), NamedTextColor.GRAY));
 
             createLinkCodeAsync(uuid, ign).whenComplete((code, ex) -> {
                 proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
@@ -732,15 +756,13 @@ public final class OrbisProxyLink {
                     if (p.isEmpty()) return;
 
                     if (ex != null || code == null) {
-                        p.get().sendMessage(Component.text("⚠ Unable to reach link service. Try again later.", NamedTextColor.RED));
+                        p.get().sendMessage(Component.text(msg("link_service_unreachable", "⚠ Unable to reach link service. Try again later."), NamedTextColor.RED));
                         return;
                     }
 
-                    p.get().sendMessage(Component.text("🔗 Link Code: ", NamedTextColor.GOLD)
-                            .append(Component.text(code, NamedTextColor.AQUA)));
-                    p.get().sendMessage(Component.text("In Discord, run: ", NamedTextColor.GRAY)
-                            .append(Component.text("/link " + code, NamedTextColor.AQUA)));
-                    p.get().sendMessage(Component.text("You will get a confirmation here once linked.", NamedTextColor.GRAY));
+                    p.get().sendMessage(Component.text(msg("link_code", "🔗 Link Code: {code}", Map.of("code", code)), NamedTextColor.GOLD));
+                    p.get().sendMessage(Component.text(msg("link_discord_cmd", "In Discord, run: /link {code}", Map.of("code", code)), NamedTextColor.GRAY));
+                    p.get().sendMessage(Component.text(msg("link_waiting_confirm", "You will get a confirmation here once linked."), NamedTextColor.GRAY));
 
                     startPollingForAccess(uuid);
                 }).schedule();
@@ -759,7 +781,7 @@ public final class OrbisProxyLink {
         public void execute(Invocation invocation) {
             CommandSource src = invocation.source();
             if (!(src instanceof Player player)) {
-                src.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                src.sendMessage(Component.text(msg("players_only", "Players only."), NamedTextColor.RED));
                 return;
             }
             if (!enableSocial) {
@@ -937,7 +959,7 @@ public final class OrbisProxyLink {
         public void execute(Invocation invocation) {
             CommandSource src = invocation.source();
             if (!(src instanceof Player player)) {
-                src.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                src.sendMessage(Component.text(msg("players_only", "Players only."), NamedTextColor.RED));
                 return;
             }
             if (!enableSocial) {
@@ -1203,7 +1225,7 @@ public final class OrbisProxyLink {
         public void execute(Invocation invocation) {
             CommandSource src = invocation.source();
             if (!(src instanceof Player player)) {
-                src.sendMessage(Component.text("Players only.", NamedTextColor.RED));
+                src.sendMessage(Component.text(msg("players_only", "Players only."), NamedTextColor.RED));
                 return;
             }
             if (!enableSocial) {
@@ -1291,7 +1313,7 @@ public final class OrbisProxyLink {
                 if (st != null) {
                     try { st.task.cancel(); } catch (Exception ignored) {}
                 }
-                p.get().sendMessage(Component.text("⌛ Link timed out. Run /link again if needed.", NamedTextColor.YELLOW));
+                p.get().sendMessage(Component.text(msg("link_timed_out", "⌛ Link timed out. Run /link again if needed."), NamedTextColor.YELLOW));
                 return;
             }
 
@@ -1319,11 +1341,9 @@ public final class OrbisProxyLink {
                     refreshAccessAsync(uuid, survivalServer, false);
 
                     // Tell the player.
-                    p2.get().sendMessage(Component.text("✅ Linked!", NamedTextColor.GREEN));
+                    p2.get().sendMessage(Component.text(msg("linked_success", "✅ Linked!"), NamedTextColor.GREEN));
                     // If the server is in maintenance, the next /survival will show the reason.
-                    p2.get().sendMessage(Component.text("Use ", NamedTextColor.GRAY)
-                            .append(Component.text("/survival", NamedTextColor.AQUA))
-                            .append(Component.text(" to join.", NamedTextColor.GRAY)));
+                    p2.get().sendMessage(Component.text(msg("use_survival", "Use /survival to join."), NamedTextColor.GRAY));
                 }).schedule();
             });
 

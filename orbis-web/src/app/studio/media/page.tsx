@@ -18,29 +18,59 @@ export default async function StudioMedia({
   const product = typeof sp.product === "string" ? sp.product : "";
   const tag = typeof sp.tag === "string" ? sp.tag.toLowerCase().trim() : "";
 
-  const media = await prisma.media.findMany({
-    where: {
-      ...(type !== "all" ? { assetType: type } : {}),
-      ...(category ? { relatedCategory: category.toLowerCase() } : {}),
-      ...(product ? { relatedProductKey: product } : {}),
-    },
-    orderBy: { createdAt: "desc" },
-    take: 60,
-    select: {
-      id: true,
-      url: true,
-      mime: true,
-      size: true,
-      alt: true,
-      createdAt: true,
-      assetType: true,
-      tags: true,
-      relatedCategory: true,
-      relatedProductKey: true,
-      focalX: true,
-      focalY: true,
-    },
-  });
+  const media = await (async () => {
+    try {
+      return await prisma.media.findMany({
+        where: {
+          ...(type !== "all" ? { assetType: type } : {}),
+          ...(category ? { relatedCategory: category.toLowerCase() } : {}),
+          ...(product ? { relatedProductKey: product } : {}),
+        },
+        orderBy: { createdAt: "desc" },
+        take: 60,
+        select: {
+          id: true,
+          url: true,
+          mime: true,
+          size: true,
+          alt: true,
+          createdAt: true,
+          assetType: true,
+          tags: true,
+          relatedCategory: true,
+          relatedProductKey: true,
+          focalX: true,
+          focalY: true,
+        },
+      });
+    } catch {
+      // Backward-compatibility fallback for instances with stale schema.
+      const legacy = await prisma.media.findMany({
+        where: {
+          ...(type !== "all" ? { assetType: type } : {}),
+        },
+        orderBy: { createdAt: "desc" },
+        take: 60,
+        select: {
+          id: true,
+          url: true,
+          mime: true,
+          size: true,
+          alt: true,
+          createdAt: true,
+        },
+      });
+      return legacy.map((m) => ({
+        ...m,
+        assetType: "image",
+        tags: [] as string[],
+        relatedCategory: null,
+        relatedProductKey: null,
+        focalX: 0.5,
+        focalY: 0.5,
+      }));
+    }
+  })();
 
   const filteredByTag = tag
     ? media.filter((m) => (Array.isArray(m.tags) ? m.tags.map((x) => String(x).toLowerCase()).includes(tag) : false))

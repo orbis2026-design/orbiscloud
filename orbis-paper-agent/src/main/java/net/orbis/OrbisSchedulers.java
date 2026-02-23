@@ -116,7 +116,5 @@ public final class OrbisSchedulers {
     public static void cancelAll(final Plugin plugin) {
         try { cancelAsync(plugin); } catch (Throwable ignored) {}
         try { cancelGlobal(plugin); } catch (Throwable ignored) {}
-        // If any legacy BukkitScheduler tasks exist (older builds), cancel them too.
-        try { Bukkit.getScheduler().cancelTasks(plugin); } catch (Throwable ignored) {}
     }
 }
