@@ -123,7 +123,10 @@ export async function hasActivePrivilegeSession(args: {
   boundUserAgentHash?: string | null;
 }) {
   const now = new Date();
-  const row = await prisma.privilegeSession.findFirst({
+  const privilegeSession = (prisma as any)?.privilegeSession;
+  if (!privilegeSession?.findFirst) return null;
+
+  const row = await privilegeSession.findFirst({
     where: {
       userId: args.userId,
       scope: args.scope,

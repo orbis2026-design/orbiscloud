@@ -64,6 +64,19 @@ pnpm build
 pnpm start
 ```
 
+### orbis-web production auth prerequisites
+- DNS hostname is delegated from Spaceship and resolves publicly.
+- Cloudflare fronts the hostname with valid HTTPS (`Full (strict)` recommended).
+- Runtime secrets include:
+  - `AUTH_SECRET`
+  - `AUTH_URL=https://<public-web-host>`
+  - `DISCORD_CLIENT_ID`
+  - `DISCORD_CLIENT_SECRET`
+- Discord application redirect URI includes exactly:
+  - `https://<public-web-host>/api/auth/callback/discord`
+
+If users are sent to `/api/auth/error?error=Configuration`, check `AUTH_URL` and Discord redirect URI first.
+
 ## 7) Protect production `.env` from git workflows
 Recommended pattern:
 - Keep runtime env files outside the repo (e.g., `/etc/orbis/*`).

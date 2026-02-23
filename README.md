@@ -30,3 +30,8 @@ This documentation set was refreshed to focus on production operations, failure 
 ## Documentation hygiene
 - Legacy storefront notes are retained only as **archived context** under `orbis-tebex-storefront/`.
 - Canonical web surface is `orbis-web/`.
+
+
+## Edge and identity routing note
+- Production `orbis-web` auth is expected behind Cloudflare with DNS managed via Spaceship (or an equivalent registrar + authoritative DNS setup).
+- Discord OAuth callback hostnames must match the public HTTPS web origin used by `AUTH_URL`; localhost callbacks are dev-only.
