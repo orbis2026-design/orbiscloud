@@ -49,7 +49,15 @@ shadowJar {
     // 3) Exclude duplicates rather than failing the build
     archiveClassifier.set('all')
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    failOnDuplicateEntries = false
     exclude 'META-INF/**'
+
+    doFirst {
+        def outputJar = archiveFile.get().asFile
+        if (outputJar.exists()) {
+            outputJar.delete()
+        }
+    }
 }
 
 
