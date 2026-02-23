@@ -1402,6 +1402,7 @@ public final class OrbisProxyLink {
                     JsonObject payload = action.has("payload") && action.get("payload").isJsonObject()
                             ? action.getAsJsonObject("payload")
                             : new JsonObject();
+                    String traceId = jsonStr(payload, "trace_id", jsonStr(action, "trace_id", ""));
 
                     boolean ok;
                     String error;
@@ -1426,7 +1427,7 @@ public final class OrbisProxyLink {
                     }
 
                     if (id > 0) {
-                        ackActionAsync(id, ok, error);
+                        ackActionAsync(id, ok, error, traceId);
                     }
                 }
             });
@@ -1490,16 +1491,17 @@ public final class OrbisProxyLink {
                 });
     }
 
-    private void ackActionAsync(int id, boolean ok, String error) {
+    private void ackActionAsync(int id, boolean ok, String error, String traceId) {
         String path = actionAckPath;
         // Bot expects: {id, ok, error?}
         // Only send error when ok=false to avoid polluting last_error.
         String json;
+        String trace = (traceId == null || traceId.isBlank()) ? "" : ",\"trace_id\":\"" + escapeJson(traceId) + "\"";
         if (ok) {
-            json = "{\"id\":" + id + ",\"ok\":true}";
+            json = "{\"id\":" + id + ",\"ok\":true" + trace + "}";
         } else {
             String e = (error == null || error.isBlank()) ? "failed" : error;
-            json = "{\"id\":" + id + ",\"ok\":false,\"error\":\"" + escapeJson(e) + "\"}";
+            json = "{\"id\":" + id + ",\"ok\":false,\"error\":\"" + escapeJson(e) + "\"" + trace + "}";
         }
         byte[] body = json.getBytes(StandardCharsets.UTF_8);
 

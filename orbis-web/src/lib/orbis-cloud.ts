@@ -66,6 +66,7 @@ export async function orbisSignedFetch(pathAndQuery: string, init: {
   body?: unknown;
   bearerDiscordToken: string;
   timeoutMs?: number;
+  traceId?: string;
 }): Promise<unknown> {
   const method = (init.method ?? "GET").toUpperCase() as "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   const bodyBytes = init.body === undefined ? Buffer.from("") : Buffer.from(JSON.stringify(init.body));
@@ -89,6 +90,8 @@ export async function orbisSignedFetch(pathAndQuery: string, init: {
     "X-Orbis-Sig": sig,
     "X-Orbis-KeyId": keyId(),
   };
+
+  if (init.traceId?.trim()) headers["X-Orbis-Trace-Id"] = init.traceId.trim();
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), init.timeoutMs ?? 6000);
