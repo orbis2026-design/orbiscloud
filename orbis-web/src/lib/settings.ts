@@ -26,6 +26,17 @@ const DEFAULT_SITE_SETTINGS = {
   updatedById: null,
 };
 
+function hasDatabaseUrl() {
+  return typeof process.env.DATABASE_URL === "string" && process.env.DATABASE_URL.trim().length > 0;
+}
+
+function isMissingDatabaseUrlError(error: unknown) {
+  return (
+    error instanceof Error &&
+    error.message.includes("Environment variable not found: DATABASE_URL")
+  );
+}
+
 function isMissingSiteSettingsTable(error: unknown) {
   return (
     error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -53,11 +64,19 @@ async function ensureSiteSettingsTable() {
 }
 
 export async function ensureSiteSettingsRow() {
+  if (!hasDatabaseUrl()) {
+    return DEFAULT_SITE_SETTINGS;
+  }
+
   try {
     const row = await prisma.siteSettings.findUnique({ where: { id: 1 } });
     if (row) return row;
     return await prisma.siteSettings.create({ data: { id: 1, theme: {}, store: {} } });
   } catch (error) {
+    if (isMissingDatabaseUrlError(error)) {
+      return DEFAULT_SITE_SETTINGS;
+    }
+
     if (!isMissingSiteSettingsTable(error)) throw error;
 
     await ensureSiteSettingsTable();
@@ -67,6 +86,10 @@ export async function ensureSiteSettingsRow() {
       if (row) return row;
       return await prisma.siteSettings.create({ data: { id: 1, theme: {}, store: {} } });
     } catch (retryError) {
+      if (isMissingDatabaseUrlError(retryError)) {
+        return DEFAULT_SITE_SETTINGS;
+      }
+
       console.error("Failed to initialize site_settings table", retryError);
       return DEFAULT_SITE_SETTINGS;
     }
