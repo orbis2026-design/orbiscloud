@@ -1,25 +1,10 @@
-# Scheduling Context Map
+# orbis-bot Scheduling and Concurrency
 
-This Velocity plugin uses Velocity scheduler contexts:
+- Event loop and async tasks handle HTTP/Discord workloads.
+- SQLite access is coordinated through async DB usage patterns.
+- Polling loops must remain bounded to avoid queue growth and lock pressure.
 
-- **Proxy scheduler task context**
-  - Command response messages.
-  - Poll timer ticks (`startPollingForAccess`, action polling).
-  - Connection requests (`createConnectionRequest(...).fireAndForget()`).
-
-- **Async (`CompletableFuture`) context**
-  - HTTP calls to OrbisBot (`checkLinkStatusAsync`, `createLinkCodeAsync`, access checks).
-  - LuckPerms load/save calls in `maybeGrantLinkGroup`.
-
-## Hop Points
-
-- `/link`:
-  1. Proxy thread receives command.
-  2. Async link status check.
-  3. Hops back to proxy scheduler for player messaging and routing actions.
-
-- Link completion polling:
-  1. Proxy timer tick invokes async link status check.
-  2. Hops back to proxy scheduler to notify player, grant/fallback flow, and optional auto-send.
-
-No legacy Bukkit scheduler API calls are allowed; Gradle verification enforces this.
+## Hop pattern
+1. Receive request/event.
+2. Perform async validation/storage work.
+3. Return lightweight response and queue long-running game actions for agent execution.

@@ -4,6 +4,26 @@ node_modules/
 # Build artifacts
 .dist/
 dist/
+build/
+out/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Environment / secrets (do not track runtime env)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Databases and transient runtime files
+*.db
+*.db-shm
+*.db-wal
 
 # OS/editor files
 .DS_Store

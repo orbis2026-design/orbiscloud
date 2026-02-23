@@ -1,8 +1,8 @@
-# Commands
+# orbis-web Operations
 
-- `pnpm dev` – run local development server.
-- `pnpm lint` – run ESLint checks.
-- `pnpm typecheck` – run TypeScript no-emit check.
-- `pnpm test` – run unit tests.
-- `pnpm test:e2e` – run Playwright e2e tests.
-- `pnpm db:first-run` – first-run DB bootstrap (generate -> migrate deploy, fallback to db push, then seed).
+No in-game commands.
+
+Operational actions are performed through:
+- Web UI routes and server actions.
+- API endpoints consumed by browser/admin clients.
+- Background tasks bound to request lifecycle and database operations.

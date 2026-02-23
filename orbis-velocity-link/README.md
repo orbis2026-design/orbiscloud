@@ -1,7 +1,8 @@
-# Orbis Velocity Link
+# orbis-velocity-link
 
-Velocity plugin for Orbis Cloud access gating, linking, maintenance control, and social bridge.
+Velocity edge plugin for Orbis Cloud integration.
 
-## Highlights
-- Signed API v2 requests (unchanged signing headers/signature behavior).
-- Configurable chat prefix and selected player-facing messages in `config.toml`.
+## Role in the stack
+- Evaluates player access/link status at proxy edge.
+- Exposes player-facing commands (`/link`, `/maintenance`, `/survival`).
+- Bridges maintenance and social state from Cloud to network edge behavior.
