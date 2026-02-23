@@ -6703,6 +6703,52 @@ async def api_storefront_linked(request: Request):
     return {"ok": True, "discord_id": discord_id, "accounts": accounts}
 
 
+@api.get("/storefront/access")
+async def api_storefront_access(request: Request):
+    """
+    Storefront helper: resolve admin access for a Discord OAuth token.
+
+    Callers must:
+      - be Orbis-signed (Signature v2) and scoped: storefront:linked
+      - include Authorization: Bearer <discord_oauth_access_token>
+    """
+    require_scope(request, "storefront:linked")
+
+    auth = (request.headers.get("authorization") or "").strip()
+    if not auth.lower().startswith("bearer "):
+        raise HTTPException(401, "Missing Authorization Bearer token")
+    token = auth.split(" ", 1)[1].strip()
+    if not token:
+        raise HTTPException(401, "Missing Authorization token")
+
+    if HTTP is None:
+        raise HTTPException(500, "HTTP client not ready")
+
+    r = await HTTP.get("https://discord.com/api/v10/users/@me", headers={"Authorization": f"Bearer {token}"})
+    if r.status_code != 200:
+        raise HTTPException(401, "Invalid Discord token")
+    me = r.json() if isinstance(r.json(), dict) else {}
+    did = str(me.get("id") or "").strip()
+    if not did.isdigit():
+        raise HTTPException(401, "Invalid Discord identity")
+    discord_id = int(did)
+
+    member = None
+    guild = client.get_guild(GUILD_ID) if GUILD_ID else None
+    if guild is not None:
+        member = guild.get_member(discord_id)
+        if member is None:
+            with contextlib.suppress(Exception):
+                member = await asyncio.wait_for(guild.fetch_member(discord_id), timeout=3.0)
+
+    is_admin_access = bool(member is not None and is_admin(member))
+    return {
+        "ok": True,
+        "discord_id": discord_id,
+        "is_admin": is_admin_access,
+    }
+
+
 @api.get("/config/bundle/{agent_type}/{server}")
 async def get_config_bundle(request: Request, agent_type: str, server: str):
     require_scope(request, "config:read")

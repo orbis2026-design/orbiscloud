@@ -1,24 +1,16 @@
 import NextAuth from "next-auth";
 import Discord from "next-auth/providers/discord";
 import { auditLog } from "@/lib/audit";
+import { ensureDiscordUser } from "@/lib/auth-user";
 import { hasActivePrivilegeSession } from "@/lib/mfa";
-
-function isAdminDiscordId(discordId?: string | null) {
-  if (!discordId) return false;
-  const raw = process.env.ORBIS_ADMIN_DISCORD_IDS ?? "";
-  const allow = raw
-    .split(",")
-    .map((x) => x.trim())
-    .filter(Boolean);
-  return allow.includes(discordId);
-}
+import { fetchStorefrontAccess } from "@/lib/orbis-cloud";
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: [
     Discord({
       clientId: process.env.DISCORD_CLIENT_ID ?? "",
       clientSecret: process.env.DISCORD_CLIENT_SECRET ?? "",
-      authorization: { params: { scope: "identify" } },
+      authorization: { params: { scope: "identify email" } },
     }),
   ],
   pages: {
@@ -37,8 +29,37 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           typeof (profile as any)?.username === "string"
             ? (profile as any).username
             : token.discordUsername;
-        token.uid = token.uid ?? `discord:${token.discordId ?? "unknown"}`;
-        token.role = isAdminDiscordId(token.discordId as string | undefined) ? "ADMIN" : "USER";
+
+        const discordId = String(token.discordId ?? "").trim();
+        const discordUsername = String(token.discordUsername ?? "").trim();
+        const accessToken = String(token.accessToken ?? "").trim();
+        const discordEmail =
+          typeof (profile as any)?.email === "string"
+            ? (profile as any).email
+            : typeof (user as any)?.email === "string"
+              ? (user as any).email
+              : undefined;
+
+        if (discordId) {
+          const dbUser = await ensureDiscordUser({
+            discordId,
+            username: discordUsername,
+            email: discordEmail,
+          });
+          token.uid = dbUser.id;
+        }
+
+        if (discordId && accessToken) {
+          try {
+            const access = await fetchStorefrontAccess({ discordAccessToken: accessToken });
+            token.role = access.discordId === discordId && access.isAdmin ? "ADMIN" : "USER";
+          } catch {
+            token.role = "USER";
+          }
+        } else {
+          token.role = "USER";
+        }
+
         token.username = token.discordUsername ?? token.username ?? "";
       }
 

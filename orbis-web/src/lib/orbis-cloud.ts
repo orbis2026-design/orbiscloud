@@ -22,6 +22,17 @@ export type LinkedAccount = {
   survivalAccess: boolean;
 };
 
+const storefrontAccessResponseSchema = z.object({
+  ok: z.boolean().optional(),
+  discord_id: z.union([z.string(), z.number()]),
+  is_admin: z.boolean().default(false),
+});
+
+export type StorefrontAccess = {
+  discordId: string;
+  isAdmin: boolean;
+};
+
 function mustEnv(key: string): string {
   const value = process.env[key]?.trim();
   if (!value) throw new Error(`Missing env ${key}`);
@@ -139,6 +150,20 @@ export async function fetchLinkedAccounts(input: {
     discordId,
     survivalAccess: Boolean(account.survival_access),
   }));
+}
+
+export async function fetchStorefrontAccess(input: { discordAccessToken: string }): Promise<StorefrontAccess> {
+  const data = await orbisSignedFetch("/storefront/access", {
+    method: "GET",
+    bearerDiscordToken: input.discordAccessToken,
+    timeoutMs: 6000,
+  });
+
+  const parsed = storefrontAccessResponseSchema.parse(data);
+  return {
+    discordId: String(parsed.discord_id),
+    isAdmin: Boolean(parsed.is_admin),
+  };
 }
 
 

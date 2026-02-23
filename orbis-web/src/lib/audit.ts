@@ -11,9 +11,15 @@ export async function auditLog(input: {
   ip?: string | null;
   userAgent?: string | null;
 }) {
+  let actorUserId = input.actorUserId ?? null;
+  if (actorUserId) {
+    const exists = await prisma.user.findUnique({ where: { id: actorUserId }, select: { id: true } });
+    if (!exists) actorUserId = null;
+  }
+
   await prisma.auditLog.create({
     data: {
-      actorUserId: input.actorUserId ?? null,
+      actorUserId,
       actorEmail: input.actorEmail ?? null,
       action: input.action,
       targetType: input.targetType,
