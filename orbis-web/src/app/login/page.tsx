@@ -1,5 +1,6 @@
 import { Card, CardContent } from "@/components/ui/card";
 import { SmartLink } from "@/components/smart-link";
+import { signIn } from "@/auth";
 
 export default async function LoginPage({
   searchParams,
@@ -20,12 +21,20 @@ export default async function LoginPage({
             </div>
           </div>
 
-          <SmartLink
-            href={`/api/auth/signin/discord?callbackUrl=${encodeURIComponent(next)}`}
-            className="block rounded-xl border border-sky-300/20 bg-sky-300/10 px-3 py-2 text-center text-sm text-sky-100 hover:bg-sky-300/15"
+
+          <form
+            action={async () => {
+              "use server";
+              await signIn("discord", { redirectTo: next });
+            }}
           >
-            Continue with Discord
-          </SmartLink>
+            <button
+              type="submit"
+              className="block w-full rounded-xl border border-sky-300/20 bg-sky-300/10 px-3 py-2 text-center text-sm text-sky-100 hover:bg-sky-300/15"
+            >
+              Continue with Discord
+            </button>
+          </form>
 
           <div className="text-xs text-white/50">
             No email/password login is used. Return to the{" "}
