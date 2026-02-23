@@ -1,12 +1,9 @@
 import type { ReactNode } from "react";
 import { SmartLink } from "@/components/smart-link";
-import { requireRole } from "@/lib/session";
-import { requireOwnerNetworkRisk, requireOwnerStepUp } from "@/lib/owner-security";
+import { requireOwnerAccess } from "@/lib/session";
 
 export default async function OwnerLayout({ children }: { children: ReactNode }) {
-  await requireRole(["ADMIN"]);
-  await requireOwnerStepUp();
-  await requireOwnerNetworkRisk();
+  await requireOwnerAccess();
 
   return (
     <div className="space-y-6">

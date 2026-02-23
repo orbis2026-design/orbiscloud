@@ -1,45 +1,17 @@
-import { cookies, headers } from "next/headers";
-import { requireRole } from "@/lib/session";
+import { requireOwnerAccess, requireOwnerStepUp } from "@/lib/session";
 
-export const OWNER_STEP_UP_COOKIE = "orbis_owner_step_up";
+/** @deprecated Owner checks are centralized in src/lib/session.ts. */
+export const OWNER_STEP_UP_COOKIE = "__deprecated_owner_step_up_cookie";
 
-async function getClientIp() {
-  const h = await headers();
-  const forwarded = h.get("x-forwarded-for") ?? "";
-  return forwarded.split(",")[0]?.trim() ?? "";
-}
+/** @deprecated Use requireOwnerStepUp from src/lib/session.ts directly. */
+export { requireOwnerStepUp };
 
-export async function requireOwnerStepUp() {
-  await requireRole(["ADMIN"]);
-  const cookieStore = await cookies();
-  const value = cookieStore.get(OWNER_STEP_UP_COOKIE)?.value;
-  if (value !== "1") {
-    throw new Error("Owner step-up required");
-  }
-}
-
+/** @deprecated Use requireOwnerAccess from src/lib/session.ts directly. */
 export async function requireOwnerNetworkRisk() {
-  await requireRole(["ADMIN"]);
-  const h = await headers();
-  const ip = await getClientIp();
-
-  const allowedIps = (process.env.OWNER_ALLOWED_IPS ?? "")
-    .split(",")
-    .map((x) => x.trim())
-    .filter(Boolean);
-
-  if (allowedIps.length > 0 && !allowedIps.includes(ip)) {
-    throw new Error("Owner IP check failed");
-  }
-
-  const maxRisk = Number(process.env.OWNER_MAX_RISK_SCORE ?? "40");
-  const risk = Number(h.get("x-orbis-risk-score") ?? "0");
-  if (Number.isFinite(risk) && risk > maxRisk) {
-    throw new Error("Owner risk check failed");
-  }
+  await requireOwnerAccess();
 }
 
-export function validateOwnerStepUpCode(input: string) {
-  const expected = process.env.OWNER_STEP_UP_CODE ?? "orbis-owner";
-  return input.trim().length > 0 && input === expected;
+/** @deprecated Static owner step-up codes are removed in favor of MFA challenge verification. */
+export function validateOwnerStepUpCode() {
+  return false;
 }

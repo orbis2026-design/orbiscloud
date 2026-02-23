@@ -1,11 +1,8 @@
 "use server";
 
-import { cookies } from "next/headers";
-import { revalidatePath } from "next/cache";
 import { auditLog } from "@/lib/audit";
 import { prisma } from "@/lib/db";
-import { requireRole } from "@/lib/session";
-import { OWNER_STEP_UP_COOKIE, validateOwnerStepUpCode } from "@/lib/owner-security";
+import { requireOwnerAccess } from "@/lib/session";
 
 function assertTarget(target: string) {
   if (target !== "DEV_LOCAL" && target !== "PROD_KINETIC") {
@@ -15,7 +12,7 @@ function assertTarget(target: string) {
 }
 
 async function logOwnerAction(action: string, metadata: Record<string, unknown>) {
-  const session = await requireRole(["ADMIN"]);
+  const session = await requireOwnerAccess({ destructive: true });
   await auditLog({
     actorUserId: session.user!.id,
     actorEmail: session.user!.email ?? null,
@@ -23,33 +20,6 @@ async function logOwnerAction(action: string, metadata: Record<string, unknown>)
     targetType: "owner_command_center",
     metadata,
   });
-}
-
-export async function verifyOwnerStepUpAction(formData: FormData) {
-  const session = await requireRole(["ADMIN"]);
-  const code = String(formData.get("stepUpCode") ?? "");
-
-  if (!validateOwnerStepUpCode(code)) {
-    throw new Error("Invalid step-up code");
-  }
-
-  const cookieStore = await cookies();
-  cookieStore.set(OWNER_STEP_UP_COOKIE, "1", {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: 60 * 60,
-  });
-
-  await auditLog({
-    actorUserId: session.user!.id,
-    actorEmail: session.user!.email ?? null,
-    action: "owner.stepup.verified",
-    targetType: "owner_session",
-  });
-
-  revalidatePath("/owner");
 }
 
 export async function runOwnerCommandAction(formData: FormData) {
