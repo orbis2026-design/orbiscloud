@@ -7,7 +7,7 @@ export default async function LoginPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const sp = await searchParams;
-  const next = typeof sp.next === "string" ? sp.next : "/studio";
+  const next = typeof sp.next === "string" ? sp.next : "/admin";
 
   return (
     <div className="mx-auto max-w-md">
