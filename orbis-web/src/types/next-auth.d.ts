@@ -5,10 +5,12 @@ declare module "next-auth" {
     accessToken?: string;
     discordId?: string;
     discordUsername?: string;
+    ownerStepUpRequired?: boolean;
     user?: {
       id: string;
       username: string;
       role: "USER" | "EDITOR" | "ADMIN";
+      ownerStepUpRequired?: boolean;
       email?: string | null;
       name?: string | null;
     };

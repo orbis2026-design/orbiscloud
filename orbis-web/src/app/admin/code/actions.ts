@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { requireRole } from "@/lib/session";
+import { requireOwnerStepUp, requireRole } from "@/lib/session";
 import { writeSourceFile } from "@/lib/source-editor";
 import { auditLog } from "@/lib/audit";
 
@@ -12,6 +12,7 @@ const saveSchema = z.object({
 
 export async function saveSourceFileAction(input: z.infer<typeof saveSchema>) {
   const session = await requireRole(["ADMIN"]);
+  await requireOwnerStepUp({ scope: "OWNER", destructive: true });
   const parsed = saveSchema.safeParse(input);
   if (!parsed.success) throw new Error("Invalid payload");
 

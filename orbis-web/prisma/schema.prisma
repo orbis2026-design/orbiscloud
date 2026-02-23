@@ -34,6 +34,9 @@ enum SignatureKeyStatus {
   ACTIVE
   ROLLING
   REVOKED
+enum MfaMethodType {
+  TOTP
+  WEBAUTHN
 }
 
 model User {
@@ -55,24 +58,52 @@ model User {
   @@index([role])
 }
 
+model MfaMethod {
+  id              String        @id @default(cuid())
+  userId          String
+  type            MfaMethodType
+  encryptedSecret String?
+  publicKey       Json?
+  metadata        Json          @default("{}")
+  createdAt       DateTime      @default(now())
+  lastUsedAt      DateTime?
+
+  @@index([userId, type])
+  @@index([createdAt])
+}
+
+model PrivilegeSession {
+  id                 String   @id @default(cuid())
+  userId             String
+  scope              String
+  nonce              String   @unique
+  issuedAt           DateTime @default(now())
+  expiresAt          DateTime
+  boundIpHash        String?
+  boundUserAgentHash String?
+
+  @@index([userId, scope, expiresAt])
+  @@index([issuedAt])
+}
+
 model Page {
-  id             String     @id @default(cuid())
-  slug           String     @unique
-  title          String
-  status         PageStatus @default(DRAFT)
-  draftBlocks    Json       @default("[]")
+  id              String     @id @default(cuid())
+  slug            String     @unique
+  title           String
+  status          PageStatus @default(DRAFT)
+  draftBlocks     Json       @default("[]")
   publishedBlocks Json?
-  publishedAt    DateTime?
+  publishedAt     DateTime?
 
-  createdAt      DateTime   @default(now())
-  updatedAt      DateTime   @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  createdById    String
-  createdBy      User       @relation("pagesCreated", fields: [createdById], references: [id])
-  updatedById    String
-  updatedBy      User       @relation("pagesUpdated", fields: [updatedById], references: [id])
+  createdById String
+  createdBy   User   @relation("pagesCreated", fields: [createdById], references: [id])
+  updatedById String
+  updatedBy   User   @relation("pagesUpdated", fields: [updatedById], references: [id])
 
-  revisions      PageRevision[]
+  revisions PageRevision[]
 
   @@index([status])
 }
@@ -90,21 +121,21 @@ model PageRevision {
 }
 
 model Media {
-  id          String   @id @default(cuid())
-  url         String
-  path        String
-  mime        String
-  size        Int
-  assetType   String   @default("image")
-  tags        Json     @default("[]")
+  id                String   @id @default(cuid())
+  url               String
+  path              String
+  mime              String
+  size              Int
+  assetType         String   @default("image")
+  tags              Json     @default("[]")
   relatedProductKey String?
-  relatedCategory String?
-  focalX      Float    @default(0.5)
-  focalY      Float    @default(0.5)
-  alt         String   @default("")
-  createdAt   DateTime @default(now())
-  createdById String
-  createdBy   User     @relation(fields: [createdById], references: [id])
+  relatedCategory   String?
+  focalX            Float    @default(0.5)
+  focalY            Float    @default(0.5)
+  alt               String   @default("")
+  createdAt         DateTime @default(now())
+  createdById       String
+  createdBy         User     @relation(fields: [createdById], references: [id])
 
   @@index([createdAt])
   @@index([assetType])
@@ -113,31 +144,31 @@ model Media {
 }
 
 model Product {
-  id            String   @id @default(cuid())
-  key           String   @unique
-  category      String
-  title         String
-  blurb         String   @default("")
-  lore          Json     @default("[]") // string[]
-  rarity        String   @default("rare")
-  orbsPrice     Int
-  imageUrl      String?
+  id             String   @id @default(cuid())
+  key            String   @unique
+  category       String
+  title          String
+  blurb          String   @default("")
+  lore           Json     @default("[]") // string[]
+  rarity         String   @default("rare")
+  orbsPrice      Int
+  imageUrl       String?
   tebexPackageId String?
-  active        Boolean  @default(true)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   @@index([category])
   @@index([active])
 }
 
 model SiteSettings {
-  id         Int      @id @default(1)
-  theme      Json     @default("{}")
-  store      Json     @default("{}")
-  updatedAt  DateTime @updatedAt
+  id          Int      @id @default(1)
+  theme       Json     @default("{}")
+  store       Json     @default("{}")
+  updatedAt   DateTime @updatedAt
   updatedById String?
-  updatedBy  User?    @relation("settingsEdits", fields: [updatedById], references: [id])
+  updatedBy   User?    @relation("settingsEdits", fields: [updatedById], references: [id])
 
   @@map("site_settings")
 }
@@ -159,18 +190,18 @@ model TebexEvent {
 }
 
 model AuditLog {
-  id         String   @id @default(cuid())
+  id          String   @id @default(cuid())
   actorUserId String?
-  actorEmail String?
-  action     String
-  targetType String
-  targetId   String?
-  metadata   Json     @default("{}")
-  ip         String?
-  userAgent  String?
-  createdAt  DateTime @default(now())
+  actorEmail  String?
+  action      String
+  targetType  String
+  targetId    String?
+  metadata    Json     @default("{}")
+  ip          String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
 
-  actor      User?    @relation("actor", fields: [actorUserId], references: [id])
+  actor User? @relation("actor", fields: [actorUserId], references: [id])
 
   @@index([action])
   @@index([targetType])
