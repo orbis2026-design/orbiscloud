@@ -53,7 +53,7 @@ export default async function AdminSettings() {
     <div className="space-y-6">
       <div>
         <div className="text-2xl font-semibold">Site Settings</div>
-        <div className="mt-1 text-sm text-white/60">Universal admin controls for brand, theme UI, currency, and compliance behavior.</div>
+        <div className="mt-1 text-sm text-white/60">Brand, theme UI, currency, and compliance behavior. Infrastructure operations now live in /owner.</div>
       </div>
 
       <Card>
