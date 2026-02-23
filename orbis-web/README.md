@@ -10,6 +10,9 @@ Next.js storefront + admin UI for Orbis network operations.
 ## Cohesion notes
 When correctly configured, orbis-web provides commerce/control UX while Cloud + plugins enforce and execute game-side effects.
 
+
+### Admin Config Control
+Use `/admin/control/config` to compare desired bundle versions with node-reported applied versions/hashes.
 ## Host control API
 `/api/admin/control/service/{host}/{name}/{action}` brokers signed calls to host agents for `status|restart|stop|disable`.
 

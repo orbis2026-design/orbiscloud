@@ -32,6 +32,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     { href: "/admin/design-console", label: "Design Console" },
     { href: "/admin/audit", label: "Audit" },
     { href: "/admin/transactions", label: "Transactions" },
+    { href: "/admin/control/config", label: "Config Control" },
   ];
 
   return (

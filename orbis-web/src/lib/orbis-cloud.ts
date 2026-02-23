@@ -137,3 +137,32 @@ export async function fetchLinkedAccounts(input: {
     survivalAccess: Boolean(account.survival_access),
   }));
 }
+
+
+const configStateResponseSchema = z.object({
+  ok: z.boolean(),
+  items: z.array(
+    z.object({
+      agentType: z.string(),
+      server: z.string(),
+      desiredVersion: z.number(),
+      desiredUpdatedAt: z.number(),
+      nodeId: z.string().nullable().optional(),
+      appliedVersion: z.number(),
+      appliedHash: z.string().nullable().optional(),
+      reportedAt: z.number(),
+      stale: z.boolean(),
+    }),
+  ),
+});
+
+export type ConfigStateItem = z.infer<typeof configStateResponseSchema>["items"][number];
+
+export async function fetchConfigState(input: { discordAccessToken: string }): Promise<ConfigStateItem[]> {
+  const data = await orbisSignedFetch("/config/state", {
+    method: "GET",
+    bearerDiscordToken: input.discordAccessToken,
+    timeoutMs: 7000,
+  });
+  return configStateResponseSchema.parse(data).items;
+}

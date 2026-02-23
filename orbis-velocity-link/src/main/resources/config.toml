@@ -109,3 +109,10 @@ maintenance_request = "🛠 Maintenance {mode} → {server}"
 maintenance_failed = "⚠ Maintenance request failed."
 maintenance_status = "🛠 {server} maintenance: {state}"
 maintenance_updated = "✅ {server} maintenance is now {state}"
+
+# Signed control-plane config bundle (runtime refresh)
+config_signing_key_id = "config-v1"
+config_signing_secret = "CHANGE_THIS_TO_MATCH_BOT"
+config_bundle_path_template = "/config/bundle/velocity/{server}"
+config_report_applied_path = "/config/report-applied"
+config_refresh_seconds = 60
