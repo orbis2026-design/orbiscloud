@@ -55,11 +55,40 @@ cd orbis-paper-agent
 ```
 Deploy resulting jar into Paper/Folia `plugins/` and configure `config.yml`.
 
+## 5.5) orbis-host-agent setup
+
+### Development commands
+```bash
+cd orbis-host-agent
+python -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+uvicorn agent:APP --host 0.0.0.0 --port 8091 --reload
+```
+
+### Production commands
+```bash
+cd /opt/orbis/host-agent
+python -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/uvicorn agent:APP --host 0.0.0.0 --port 8091
+```
+
 ## 6) orbis-web setup
+
+### Development commands
 ```bash
 cd orbis-web
 pnpm install
-pnpm prisma migrate deploy
+pnpm prisma:migrate
+pnpm dev
+```
+
+### Production commands
+```bash
+cd orbis-web
+pnpm install --frozen-lockfile
+pnpm prisma:deploy
 pnpm build
 pnpm start
 ```

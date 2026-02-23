@@ -38,3 +38,79 @@ Production web auth assumes:
 - `AUTH_URL` is set to the HTTPS public origin (not localhost).
 
 For full OAuth and DNS steps, see `CONFIG.md` in this package.
+
+## Setup guide (development + production)
+
+### 1) Prerequisites
+
+- Node.js 20+
+- pnpm 9+
+- PostgreSQL database reachable by `DATABASE_URL`
+
+### 2) Install dependencies (includes AI SDK packages)
+
+Use pnpm so the AI route dependencies are installed from `package.json`:
+
+```bash
+cd orbis-web
+pnpm install
+```
+
+If you need to add them manually in an existing environment, run:
+
+```bash
+pnpm add ai @ai-sdk/openai @ai-sdk/anthropic @ai-sdk/google
+```
+
+### 3) Environment configuration
+
+Create `.env` from `.env.example` and set at minimum:
+
+- `DATABASE_URL`
+- `AUTH_SECRET`
+- `AUTH_URL`
+- OAuth credentials (Discord, etc.)
+
+For admin AI chat, set provider-specific key settings in the admin config UI.
+
+### 4) Development commands
+
+```bash
+# run Next.js dev server
+pnpm dev
+
+# in another shell, run schema migrations for local iteration
+pnpm prisma:migrate
+
+# regenerate Prisma client after schema changes
+pnpm prisma:generate
+```
+
+Recommended local verification:
+
+```bash
+pnpm lint
+pnpm typecheck
+```
+
+### 5) Production build/start commands
+
+```bash
+# install exact locked deps
+pnpm install --frozen-lockfile
+
+# apply production migrations
+pnpm prisma:deploy
+
+# build and run
+pnpm build
+pnpm start
+```
+
+### 6) Production process example (systemd)
+
+- `ExecStartPre=/usr/bin/pnpm --dir /opt/orbis/orbis-web install --frozen-lockfile`
+- `ExecStartPre=/usr/bin/pnpm --dir /opt/orbis/orbis-web prisma:deploy`
+- `ExecStart=/usr/bin/pnpm --dir /opt/orbis/orbis-web start`
+
+Make sure `.env` or secret injection contains `DATABASE_URL`; production build and runtime routes require DB connectivity.
