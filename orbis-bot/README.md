@@ -1,10 +1,20 @@
-# Orbis Velocity Link / OrbisBot Integration
+# orbis-bot (Orbis Cloud)
 
-This plugin provides proxy-level Discord link gating on Velocity.
+Python service combining:
+- Discord bot commands/workflows.
+- FastAPI endpoints for signed integration traffic.
+- Central action queue and maintenance/access control state.
 
-## Highlights
-- `/link` now checks whether the player is already linked before generating a new code.
-- If linked, it can auto-send the player to a configurable server.
-- On successful link confirmation, it can grant a configurable LuckPerms group.
+## Why it matters
+This is the control plane glue between Velocity, Paper Agent, and Web.
 
-See `CONFIG.md`, `COMMANDS.md`, and `SCHEDULING.md` for operational details.
+## Current known production pitfalls
+- systemd `status=203/EXEC`: bad executable path/permissions in service unit.
+- Missing or drifted `.env` values causes startup hard-fail by design.
+- SQLite file placement/permissions can silently degrade reliability.
+
+## See also
+- `CONFIG.md`
+- `COMMANDS.md`
+- `SCHEDULING.md`
+- root `docs/BUILD_AND_SETUP.md`

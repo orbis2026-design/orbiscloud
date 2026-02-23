@@ -1,15 +1,7 @@
-# CONFIG
+# orbis-velocity-link Configuration
 
-## Message prefix/messages
-`config.toml` includes:
-
-```toml
-message_prefix = "[Orbis] "
-
-[messages]
-players_only = "Players only."
-# ...
-maintenance_updated = "✅ {server} maintenance is now {state}"
-```
-
-Placeholders currently used: `{code}`, `{server}`, `{state}`, `{mode}`.
+`config.toml` controls:
+- Cloud endpoint/base URL.
+- Keyed signature auth (`key_id`, `shared_secret`).
+- Path templates for access/link/actions/social endpoints.
+- Player-facing message prefix/text.

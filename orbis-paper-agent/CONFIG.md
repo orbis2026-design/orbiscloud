@@ -1,18 +1,7 @@
-# CONFIG
+# orbis-paper-agent Configuration
 
-## Message configuration
-`config.yml` now supports:
-
-```yaml
-messages:
-  prefix: "&8[&bOrbis&8]&r "
-  orbisagentUsage: "..."
-  reloaded: "..."
-  pong: "... {server}"
-  healthTitle: "..."
-  unknownSubcommand: "..."
-  maintenanceUsage: "..."
-  maintenanceUpdating: "..."
-  maintenanceState: "... {server} ... {state}"
-  maintenanceFailure: "... {error}"
-```
+Key settings in `config.yml`:
+- Connection/auth: `apiBaseUrl`, `keyId`, `sharedSecret`, `serverName`.
+- Throughput: `pollSeconds`, `maxActionsPerPoll`, heartbeat interval.
+- Safety: command allowlist/denylist, macro registry, throttle queue.
+- Access control: join gate and whitelist API options.

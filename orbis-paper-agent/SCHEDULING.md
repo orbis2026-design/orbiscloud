@@ -1,10 +1,10 @@
-# SCHEDULING
+# orbis-paper-agent Scheduler Context Map
 
-## Context map
-- **Async**: Polling, heartbeat, HTTP and signing work (`runAsyncNow`, `runAsyncFixedRateSeconds`).
-- **Global**: Console command dispatch queue and command reply hop-back (`runGlobalNow`, `runGlobalFixedRateTicks`).
-- **Region**: Available via `runAtLocation` helper.
-- **Entity**: Available via `runOnEntityNextTick` helper.
+## Contexts
+- **Async**: poll Cloud, HTTP signing/requests, heartbeat operations.
+- **Global**: command dispatch queues and safe server-wide interactions.
+- **Region**: location-bound world edits (`runAtLocation`).
+- **Entity**: player/entity operations (`runOnEntityNextTick`).
 
-## Hop points
-- Maintenance command: async HTTP request, then hop back to global context before `sender.sendMessage`.
+## Hop-back rule
+Use UUIDs across async boundaries; reacquire player/entity context when hopping back before mutations.

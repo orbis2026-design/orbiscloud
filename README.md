@@ -1,23 +1,31 @@
-# Orbis Patched Bundle (All Systems)
+# OrbisCloud Monorepo
 
-This zip contains the updated folders for:
-- Orbis_Cloud/                 (Discord bot + API)
-- orbis-tebex-storefront/      (Next.js storefront)
-- orbis-velocity-link/         (Velocity plugin)
-- orbis-paper-agent/           (Paper agent)
+OrbisCloud is a multi-service Minecraft network backend that combines:
+- **orbis-bot**: Discord + FastAPI control plane and action queue.
+- **orbis-velocity-link**: Velocity edge plugin for link/auth/maintenance decisions.
+- **orbis-paper-agent**: Paper/Folia-compatible execution agent for in-game actions.
+- **orbis-web**: Next.js webstore/admin surface.
 
-Start with ROLL_OUT_CHECKLIST.md.
+This documentation set was refreshed to focus on production operations, failure handling, and cross-service cohesion.
 
-## Documentation
-- docs/BUILD_AND_SETUP.md
-- docs/CONFIG_KNOBS.md
-- docs/SYSTEM_STATUS_AND_GOALS.md
-- docs/ROADMAP_50.md
+## Quick links
+- Deployment and setup: `docs/BUILD_AND_SETUP.md`
+- Capability and system fit: `docs/SYSTEM_STATUS_AND_GOALS.md`
+- Configuration matrix: `docs/CONFIG_KNOBS.md`
+- Folia/Paper scheduler discipline: `docs/FOLIA_SUPPORT.md`
+- Operational checklist: `ROLL_OUT_CHECKLIST.md`
 
-## Interactive configuration
-- tools/configure_orbis.py
+## Current architecture summary
+1. Players authenticate/link via Velocity + Discord (through Orbis Cloud).
+2. Purchases and admin events originate from Orbis Web or Discord workflows.
+3. Orbis Cloud signs/queues actions per server target.
+4. Paper Agent polls, validates, and executes action slices safely in scheduler contexts.
 
+## Known risk themes to watch
+- Service boot/runtime drift (e.g., systemd `status=203/EXEC` from invalid `ExecStart` path).
+- Secret/config drift between Cloud, Velocity, Paper, Web.
+- `.env` loss during deploy or git operations when env files are not isolated from git-controlled files.
 
-
-## Paper + Folia support
-Development rules and scheduling patterns live in `docs/FOLIA_SUPPORT.md`.
+## Documentation hygiene
+- Legacy storefront notes are retained only as **archived context** under `orbis-tebex-storefront/`.
+- Canonical web surface is `orbis-web/`.

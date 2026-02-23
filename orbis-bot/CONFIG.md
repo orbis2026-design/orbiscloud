@@ -1,14 +1,20 @@
-# Configuration Guide
+# orbis-bot Configuration
 
-Key options in `src/main/resources/config.toml`:
+## Core runtime
+- `DISCORD_TOKEN`, `GUILD_ID`, role IDs.
+- `API_BIND_HOST`, `API_BIND_PORT`.
+- `DB_PATH` for sqlite persistence.
 
-- `link_autosend_server` (string)
-  - Server id to connect linked players to automatically from `/link` flows.
-  - Set to `""` to disable auto-send.
-- `link_grant_group` (string)
-  - LuckPerms group name to add when link completes or when `/link` detects linked status.
-  - Set to `""` to disable group grants.
-- `shared_secret`
-  - Must match OrbisBot API secret.
-- `orbis-signature-key`
-  - Unchanged. Keep existing signing configuration as-is.
+## Auth/signing
+- `REQUIRE_KEY_ID=true` recommended.
+- `ALLOW_LEGACY_SIG=false` recommended.
+- `ORBIS_KEYRING_JSON` as source of scoped key credentials.
+
+## Replay/security tuning
+- `SIG_MAX_SKEW_SECONDS` (clock drift tolerance).
+- `NONCE_TTL_SECONDS` (replay window memory).
+- `NONCE_DB_MODE` (`buffered` recommended baseline).
+
+## Commerce/webhooks
+- `TEBEX_WEBHOOK_SECRET`.
+- `TEBEX_REQUIRE_CUSTOM_UUID=true` for storefront-controlled fulfillment.
