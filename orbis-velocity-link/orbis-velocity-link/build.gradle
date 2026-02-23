@@ -52,6 +52,15 @@ shadowJar {
     exclude 'META-INF/**'
 }
 
+
+tasks.withType(ProcessResources).configureEach {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+
+tasks.withType(Jar).configureEach {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+
 tasks.build {
     dependsOn tasks.shadowJar
 }
