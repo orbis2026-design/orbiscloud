@@ -6741,11 +6741,15 @@ async def api_storefront_access(request: Request):
             with contextlib.suppress(Exception):
                 member = await asyncio.wait_for(guild.fetch_member(discord_id), timeout=3.0)
 
-    is_admin_access = bool(member is not None and is_admin(member))
+    # Owner should always be recognized from OWNER_DISCORD_IDS even if guild member
+    # fetch is temporarily unavailable.
+    is_owner_access = is_owner(discord_id)
+    is_admin_access = bool(is_owner_access or (member is not None and is_admin(member)))
     return {
         "ok": True,
         "discord_id": discord_id,
         "is_admin": is_admin_access,
+        "is_owner": is_owner_access,
     }
 
 

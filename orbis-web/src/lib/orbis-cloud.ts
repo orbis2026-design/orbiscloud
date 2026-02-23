@@ -26,11 +26,13 @@ const storefrontAccessResponseSchema = z.object({
   ok: z.boolean().optional(),
   discord_id: z.union([z.string(), z.number()]),
   is_admin: z.boolean().default(false),
+  is_owner: z.boolean().default(false),
 });
 
 export type StorefrontAccess = {
   discordId: string;
   isAdmin: boolean;
+  isOwner: boolean;
 };
 
 function mustEnv(key: string): string {
@@ -163,6 +165,7 @@ export async function fetchStorefrontAccess(input: { discordAccessToken: string 
   return {
     discordId: String(parsed.discord_id),
     isAdmin: Boolean(parsed.is_admin),
+    isOwner: Boolean(parsed.is_owner),
   };
 }
 

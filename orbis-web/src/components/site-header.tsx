@@ -20,6 +20,7 @@ const tabs = [
 export async function SiteHeader() {
   const session = await auth();
   const role = session?.user?.role ?? "USER";
+  const isOwner = Boolean((session?.user as any)?.isOwner ?? (session as any)?.isOwner);
   const theme = await getThemeSettings();
   const store = await getStoreSettings();
   const serverIp = process.env.NEXT_PUBLIC_SERVER_IP?.trim() || "mc.playorbis.org";
@@ -56,6 +57,16 @@ export async function SiteHeader() {
               className="hidden sm:inline-flex rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/80 hover:bg-white/10"
             >
               Admin
+            </SmartLink>
+          ) : null}
+          {session?.user && (role === "ADMIN" || isOwner) ? (
+            <SmartLink
+              href="/admin"
+              title="Admin access"
+              aria-label="Admin access"
+              className="inline-flex h-1 w-1 overflow-hidden rounded-full border-0 p-0 text-transparent opacity-20 hover:opacity-100 focus:opacity-100"
+            >
+              •
             </SmartLink>
           ) : null}
           <CartBadge />
