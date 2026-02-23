@@ -66,6 +66,7 @@ export async function orbisSignedFetch(pathAndQuery: string, init: {
   body?: unknown;
   bearerDiscordToken: string;
   timeoutMs?: number;
+  traceId?: string;
 }): Promise<unknown> {
   const method = (init.method ?? "GET").toUpperCase() as "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   const bodyBytes = init.body === undefined ? Buffer.from("") : Buffer.from(JSON.stringify(init.body));
@@ -89,6 +90,8 @@ export async function orbisSignedFetch(pathAndQuery: string, init: {
     "X-Orbis-Sig": sig,
     "X-Orbis-KeyId": keyId(),
   };
+
+  if (init.traceId?.trim()) headers["X-Orbis-Trace-Id"] = init.traceId.trim();
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), init.timeoutMs ?? 6000);
@@ -136,4 +139,33 @@ export async function fetchLinkedAccounts(input: {
     discordId,
     survivalAccess: Boolean(account.survival_access),
   }));
+}
+
+
+const configStateResponseSchema = z.object({
+  ok: z.boolean(),
+  items: z.array(
+    z.object({
+      agentType: z.string(),
+      server: z.string(),
+      desiredVersion: z.number(),
+      desiredUpdatedAt: z.number(),
+      nodeId: z.string().nullable().optional(),
+      appliedVersion: z.number(),
+      appliedHash: z.string().nullable().optional(),
+      reportedAt: z.number(),
+      stale: z.boolean(),
+    }),
+  ),
+});
+
+export type ConfigStateItem = z.infer<typeof configStateResponseSchema>["items"][number];
+
+export async function fetchConfigState(input: { discordAccessToken: string }): Promise<ConfigStateItem[]> {
+  const data = await orbisSignedFetch("/config/state", {
+    method: "GET",
+    bearerDiscordToken: input.discordAccessToken,
+    timeoutMs: 7000,
+  });
+  return configStateResponseSchema.parse(data).items;
 }

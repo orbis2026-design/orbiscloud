@@ -26,6 +26,8 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Instant;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -45,6 +47,14 @@ public final class OrbisPaperAgent extends JavaPlugin implements CommandExecutor
     private String botBaseUrl;
     private String sharedSecret;
     private String keyId;
+    private String configSigningSecret;
+    private String configSigningKeyId;
+    private String configBundlePath;
+    private String configReportAppliedPath;
+    private int configRefreshSeconds;
+    private int configRefreshJitterSeconds;
+    private volatile int activeConfigVersion = 0;
+    private volatile String activeConfigHash = "";
 
     private int pollSeconds;
     private int maxActionsPerPoll;
@@ -143,8 +153,11 @@ private List<String> denyPrefixes = List.of();
             getCommand("orbisagent").setTabCompleter(this);
         }
 
+        // Config bundle bootstrap + periodic refresh
+        OrbisSchedulers.runAsyncNow(this, this::refreshConfigBundleSafe);
+        OrbisSchedulers.runAsyncFixedRateSeconds(this, this::refreshConfigBundleSafe, 5L, Math.max(5L, configRefreshSeconds));
+
         // Poll loop
-                // Poll loop (async scheduler; Folia-safe)
         OrbisSchedulers.runAsyncFixedRateSeconds(this, this::pollTickSafe, 1L, Math.max(1L, pollSeconds));
 
 // Command throttle (runs on main thread)
@@ -178,6 +191,12 @@ private List<String> denyPrefixes = List.of();
         this.sharedSecret = envOr("ORBIS_SHARED_SECRET", getConfig().getString("sharedSecret", "CHANGE_ME")).trim();
 
         this.keyId = envOr("ORBIS_KEY_ID", getConfig().getString("keyId", "")).trim();
+        this.configSigningKeyId = envOr("ORBIS_CONFIG_SIGNING_KEY_ID", getConfig().getString("configSigningKeyId", "config-v1")).trim();
+        this.configSigningSecret = envOr("ORBIS_CONFIG_SIGNING_SECRET", getConfig().getString("configSigningSecret", this.sharedSecret)).trim();
+        this.configBundlePath = getConfig().getString("configEndpoints.bundlePath", "/config/bundle/paper/{server}");
+        this.configReportAppliedPath = getConfig().getString("configEndpoints.reportAppliedPath", "/config/report-applied");
+        this.configRefreshSeconds = clamp(getConfig().getInt("configRefreshSeconds", 60), 5, 600);
+        this.configRefreshJitterSeconds = clamp(getConfig().getInt("configRefreshJitterSeconds", 5), 0, 120);
         this.pollSeconds = clamp(getConfig().getInt("pollSeconds", 2), 1, 60);
         this.maxActionsPerPoll = clamp(getConfig().getInt("maxActionsPerPoll", 10), 1, 50);
         this.heartbeatSeconds = clamp(getConfig().getInt("heartbeatSeconds", 30), 0, 600);
@@ -237,6 +256,115 @@ private List<String> denyPrefixes = List.of();
             return "https://" + input.substring(7);
         }
         return input;
+    }
+
+    private void refreshConfigBundleSafe() {
+        try {
+            refreshConfigBundle();
+        } catch (Exception e) {
+            getLogger().warning("config refresh failed: " + e.getMessage());
+        }
+    }
+
+    private void refreshConfigBundle() throws Exception {
+        String path = (configBundlePath == null || configBundlePath.isBlank() ? "/config/bundle/paper/{server}" : configBundlePath)
+                .replace("{server}", url(serverName));
+        URI uri = URI.create(botBaseUrl + path);
+        HttpRequest req = signedRequest("GET", uri, new byte[0]).timeout(Duration.ofSeconds(8)).GET().build();
+        HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if (resp.statusCode() != 200) {
+            throw new IOException("bundle HTTP " + resp.statusCode());
+        }
+
+        JsonObject bundle = JsonParser.parseString(resp.body()).getAsJsonObject();
+        if (!verifyBundleSignature(bundle)) {
+            throw new IOException("invalid config signature/keyId");
+        }
+
+        JsonObject unsigned = bundle.deepCopy();
+        unsigned.remove("signature");
+        String hash = sha256Hex(canonicalJson(unsigned));
+
+        int version = bundle.has("version") ? bundle.get("version").getAsInt() : 0;
+        if (version <= 0) throw new IOException("invalid config version");
+
+        applyRuntimeConfig(bundle);
+        activeConfigVersion = version;
+        activeConfigHash = hash;
+        reportAppliedConfig();
+    }
+
+    private boolean verifyBundleSignature(JsonObject bundle) throws Exception {
+        if (bundle == null || !bundle.has("signature") || !bundle.has("keyId")) return false;
+        String kid = bundle.get("keyId").getAsString();
+        if (!configSigningKeyId.equals(kid)) return false;
+        String sig = bundle.get("signature").getAsString();
+        JsonObject unsigned = bundle.deepCopy();
+        unsigned.remove("signature");
+        String expected = hmacHex(configSigningSecret, sha256Hex(canonicalJson(unsigned)));
+        return expected.equalsIgnoreCase(sig);
+    }
+
+    private void applyRuntimeConfig(JsonObject bundle) {
+        if (bundle == null) return;
+        if (bundle.has("polling") && bundle.get("polling").isJsonObject()) {
+            JsonObject polling = bundle.getAsJsonObject("polling");
+            if (polling.has("intervalSeconds")) {
+                this.pollSeconds = clamp(polling.get("intervalSeconds").getAsInt(), 1, 60);
+            }
+            if (polling.has("jitterSeconds")) {
+                this.configRefreshJitterSeconds = clamp(polling.get("jitterSeconds").getAsInt(), 0, 120);
+            }
+        }
+
+        if (bundle.has("endpoints") && bundle.get("endpoints").isJsonObject()) {
+            JsonObject eps = bundle.getAsJsonObject("endpoints");
+            this.configReportAppliedPath = getString(eps, "reportApplied", this.configReportAppliedPath);
+        }
+    }
+
+    private void reportAppliedConfig() {
+        try {
+            JsonObject body = new JsonObject();
+            body.addProperty("agentType", "paper");
+            body.addProperty("server", serverName);
+            body.addProperty("nodeId", InetAddress.getLocalHost().getHostName());
+            body.addProperty("configVersion", activeConfigVersion);
+            body.addProperty("configHash", activeConfigHash);
+            body.addProperty("keyId", configSigningKeyId);
+            JsonObject details = new JsonObject();
+            details.addProperty("pluginVersion", getDescription().getVersion());
+            details.addProperty("reportedAt", Instant.now().toString());
+            body.add("details", details);
+
+            byte[] bytes = gson.toJson(body).getBytes(StandardCharsets.UTF_8);
+            URI uri = URI.create(botBaseUrl + configReportAppliedPath);
+            HttpRequest req = signedRequest("POST", uri, bytes)
+                    .timeout(Duration.ofSeconds(8))
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(bytes))
+                    .build();
+            http.send(req, HttpResponse.BodyHandlers.discarding());
+        } catch (Exception ignored) {
+        }
+    }
+
+    private byte[] canonicalJson(JsonObject obj) {
+        JsonElement sorted = sortJson(obj);
+        return gson.toJson(sorted).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private JsonElement sortJson(JsonElement el) {
+        if (el == null || el.isJsonNull()) return JsonNull.INSTANCE;
+        if (el.isJsonArray()) {
+            JsonArray arr = new JsonArray();
+            for (JsonElement child : el.getAsJsonArray()) arr.add(sortJson(child));
+            return arr;
+        }
+        if (!el.isJsonObject()) return el;
+        JsonObject obj = el.getAsJsonObject();
+        JsonObject out = new JsonObject();
+        obj.keySet().stream().sorted().forEach(k -> out.add(k, sortJson(obj.get(k))));
+        return out;
     }
 
     private void pollTickSafe() {
@@ -308,12 +436,13 @@ private void drainCommandQueueTick() {
                 int id = a.has("id") ? a.get("id").getAsInt() : 0;
                 String type = a.has("type") ? a.get("type").getAsString() : "";
                 JsonObject payload = a.has("payload") && a.get("payload").isJsonObject() ? a.getAsJsonObject("payload") : new JsonObject();
+                String traceId = getString(payload, "trace_id", getString(a, "trace_id", ""));
 
                 if (id <= 0) continue;
 
                 // Idempotency: if already executed, just ACK again.
                 if (executed.contains(id)) {
-                    ackAction(id, true, null, "already executed");
+                    ackAction(id, true, null, "already executed", traceId);
                     continue;
                 }
 
@@ -327,7 +456,7 @@ private void drainCommandQueueTick() {
                 // Record handled id before acking so we never double-exec on ack failures.
                 executed.add(id);
 
-                ackAction(id, res.ok, res.error, res.result);
+                ackAction(id, res.ok, res.error, res.result, traceId);
             }
 
         } catch (Exception e) {
@@ -618,13 +747,14 @@ boolean ok = fut.get(commandTimeoutSeconds, TimeUnit.SECONDS);
         return fut.get(10, TimeUnit.SECONDS);
     }
 
-    private void ackAction(int id, boolean ok, String error, String result) {
+    private void ackAction(int id, boolean ok, String error, String result, String traceId) {
         try {
             JsonObject body = new JsonObject();
             body.addProperty("id", id);
             body.addProperty("ok", ok);
             if (error != null && !error.isEmpty()) body.addProperty("error", trim(error, 500));
             if (result != null && !result.isEmpty()) body.addProperty("result", trim(result, 1000));
+            if (traceId != null && !traceId.isBlank()) body.addProperty("trace_id", trim(traceId, 120));
 
             byte[] bytes = gson.toJson(body).getBytes(StandardCharsets.UTF_8);
             URI uri = URI.create(botBaseUrl + "/actions/ack");

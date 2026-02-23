@@ -33,6 +33,8 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     { href: "/admin/audit", label: "Audit" },
     { href: "/admin/transactions", label: "Transactions" },
     { href: "/admin/tebex-control", label: "Tebex Controls" },
+    { href: "/admin/control/overview", label: "Control" },
+    { href: "/admin/control/config", label: "Config Control" },
   ];
 
   return (
