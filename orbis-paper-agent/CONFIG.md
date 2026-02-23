@@ -5,3 +5,9 @@ Key settings in `config.yml`:
 - Throughput: `pollSeconds`, `maxActionsPerPoll`, heartbeat interval.
 - Safety: command allowlist/denylist, macro registry, throttle queue.
 - Access control: join gate and whitelist API options.
+
+
+### Signed config bundle
+- `configSigningKeyId`, `configSigningSecret`
+- `configEndpoints.bundlePath`, `configEndpoints.reportAppliedPath`
+- `configRefreshSeconds`, `configRefreshJitterSeconds`

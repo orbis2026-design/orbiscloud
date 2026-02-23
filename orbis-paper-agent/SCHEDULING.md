@@ -8,3 +8,9 @@
 
 ## Hop-back rule
 Use UUIDs across async boundaries; reacquire player/entity context when hopping back before mutations.
+
+
+## Config Distribution Scheduling
+- Async: fetch `/config/bundle/paper/{server}` and verify signature/keyId.
+- Async -> Global hop: runtime applies only safe fields (`pollSeconds`, report endpoint metadata).
+- Async: report `/config/report-applied` with active hash/version.

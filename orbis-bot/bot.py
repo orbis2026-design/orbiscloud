@@ -136,6 +136,42 @@ DISCORD_ROLE_CACHE_MAX_AGE_SECONDS = int(os.getenv("DISCORD_ROLE_CACHE_MAX_AGE_S
 
 TEBEX_WEBHOOK_SECRET = os.getenv("TEBEX_WEBHOOK_SECRET") or ""
 
+CONFIG_SIGNING_KEY_ID = _env("CONFIG_SIGNING_KEY_ID", "config-v1")
+CONFIG_SIGNING_SECRET = _env("CONFIG_SIGNING_SECRET", API_SHARED_SECRET)
+SENSITIVE_ACTION_SCOPES = {
+    s.strip().lower()
+    for s in (os.getenv("SENSITIVE_ACTION_SCOPES") or "sensitive,security,permissions,whitelist,ban").split(",")
+    if s.strip()
+}
+
+
+
+CONFIG_POLL_MIN_SECONDS = int(_env("CONFIG_POLL_MIN_SECONDS", "5"))
+CONFIG_POLL_MAX_SECONDS = int(_env("CONFIG_POLL_MAX_SECONDS", "300"))
+CONFIG_EXPIRES_IN_SECONDS = int(_env("CONFIG_EXPIRES_IN_SECONDS", "3600"))
+
+CONFIG_MANIFEST_SCHEMA: dict[str, Any] = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "required": ["version", "serverName", "endpoints", "keyId", "polling", "expiresAt", "signature"],
+    "properties": {
+        "version": {"type": "integer", "minimum": 1},
+        "serverName": {"type": "string", "minLength": 1},
+        "endpoints": {"type": "object"},
+        "keyId": {"type": "string", "minLength": 1},
+        "polling": {
+            "type": "object",
+            "required": ["intervalSeconds", "jitterSeconds"],
+            "properties": {
+                "intervalSeconds": {"type": "integer", "minimum": 1},
+                "jitterSeconds": {"type": "integer", "minimum": 0},
+            },
+        },
+        "expiresAt": {"type": "string", "format": "date-time"},
+        "signature": {"type": "string", "minLength": 16},
+    },
+}
+
 
 TEBEX_LOG_CHANNEL_ID = int(os.getenv("TEBEX_LOG_CHANNEL_ID") or "0")
 TEBEX_IP_ENFORCE = (os.getenv("TEBEX_IP_ENFORCE") or "false").lower() == "true"
@@ -852,6 +888,34 @@ async def db_init() -> None:
         last_ip TEXT,
         meta TEXT
     );
+
+    CREATE TABLE IF NOT EXISTS config_desired (
+        agent_type TEXT NOT NULL,
+        server TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        server_name TEXT NOT NULL,
+        endpoints_json TEXT NOT NULL,
+        poll_seconds INTEGER NOT NULL DEFAULT 30,
+        poll_jitter_seconds INTEGER NOT NULL DEFAULT 3,
+        expires_in_seconds INTEGER NOT NULL DEFAULT 3600,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (agent_type, server)
+    );
+
+    CREATE TABLE IF NOT EXISTS config_applied_reports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        agent_type TEXT NOT NULL,
+        server TEXT NOT NULL,
+        node_id TEXT NOT NULL,
+        config_version INTEGER NOT NULL,
+        config_hash TEXT NOT NULL,
+        key_id TEXT,
+        reported_at INTEGER NOT NULL,
+        details_json TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_cfg_reports_lookup
+        ON config_applied_reports(agent_type, server, node_id, reported_at DESC);
 
     CREATE TABLE IF NOT EXISTS link_codes (
         uuid TEXT PRIMARY KEY,
@@ -2366,15 +2430,124 @@ async def consume_link_code(code: str) -> tuple[str, str | None] | None:
     return row["uuid"], row["ign"]
 
 
+def normalize_agent_type(agent_type: str) -> str:
+    a = (agent_type or "").strip().lower()
+    if a in ("paper", "paper-agent", "orbis-paper-agent"):
+        return "paper"
+    if a in ("velocity", "velocity-link", "orbis-velocity-link", "proxy"):
+        return "velocity"
+    return a
+
+
+def canonical_config_bytes(doc: dict[str, Any]) -> bytes:
+    return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def sign_config_manifest(unsigned_doc: dict[str, Any]) -> str:
+    return hmac_hex(CONFIG_SIGNING_SECRET, sha256_hex(canonical_config_bytes(unsigned_doc)))
+
+
+async def get_desired_config(agent_type: str, server: str) -> dict[str, Any]:
+    assert DB is not None
+    a = normalize_agent_type(agent_type)
+    s = normalize_server(server)
+    row = await db_fetchone(
+        "SELECT version, server_name, endpoints_json, poll_seconds, poll_jitter_seconds, expires_in_seconds FROM config_desired WHERE agent_type=? AND server=?",
+        (a, s),
+    )
+    now = now_ts()
+    if row:
+        with contextlib.suppress(Exception):
+            endpoints = json.loads(row["endpoints_json"] or "{}")
+            if not isinstance(endpoints, dict):
+                endpoints = {}
+        if 'endpoints' not in locals():
+            endpoints = {}
+        return {
+            "version": int(row["version"] or 1),
+            "server_name": str(row["server_name"] or s),
+            "endpoints": endpoints,
+            "poll_seconds": clamp_int(int(row["poll_seconds"] or 30), CONFIG_POLL_MIN_SECONDS, CONFIG_POLL_MAX_SECONDS),
+            "poll_jitter_seconds": max(0, int(row["poll_jitter_seconds"] or 3)),
+            "expires_in_seconds": max(60, int(row["expires_in_seconds"] or CONFIG_EXPIRES_IN_SECONDS)),
+            "updated_at": now,
+        }
+
+    defaults = {
+        "paper": {
+            "actionsPoll": "/actions/poll/{server}?limit={limit}",
+            "actionsAck": "/actions/ack",
+            "heartbeat": "/agent/heartbeat",
+            "reportApplied": "/config/report-applied",
+        },
+        "velocity": {
+            "accessCheck": "/access/survival/{uuid}",
+            "linkCreate": "/linkcode/create",
+            "linkStatus": "/linkcode/status/{uuid}",
+            "actionsPoll": "/actions/poll/{server}?limit={limit}",
+            "actionsAck": "/actions/ack",
+            "reportApplied": "/config/report-applied",
+        },
+    }
+    endpoints = defaults.get(a, {})
+    return {
+        "version": 1,
+        "server_name": s,
+        "endpoints": endpoints,
+        "poll_seconds": 30,
+        "poll_jitter_seconds": 3,
+        "expires_in_seconds": CONFIG_EXPIRES_IN_SECONDS,
+        "updated_at": now,
+    }
+
+
+def clamp_int(v: int, lo: int, hi: int) -> int:
+    return max(lo, min(hi, v))
+
+
+async def is_server_config_fresh(server: str, agent_type: str = "paper") -> bool:
+    assert DB is not None
+    s = normalize_server(server)
+    a = normalize_agent_type(agent_type)
+    desired = await get_desired_config(a, s)
+    row = await db_fetchone(
+        "SELECT config_version, reported_at FROM config_applied_reports WHERE agent_type=? AND server=? ORDER BY reported_at DESC LIMIT 1",
+        (a, s),
+    )
+    if not row:
+        return False
+    reported_at = int(row["reported_at"] or 0)
+    if now_ts() - reported_at > max(120, int(desired.get("expires_in_seconds", CONFIG_EXPIRES_IN_SECONDS))):
+        return False
+    return int(row["config_version"] or 0) == int(desired.get("version", 0))
+
+
+def should_block_action_for_stale_config(typ: str, payload: dict[str, Any]) -> bool:
+    t = (typ or "").strip().upper()
+    if t in ("BAN", "UNBAN", "WHITELIST_SYNC", "WHITELIST_SET"):
+        return True
+    scope = str((payload or {}).get("scope") or "").strip().lower()
+    if scope and scope in SENSITIVE_ACTION_SCOPES:
+        return True
+    if bool((payload or {}).get("sensitive", False)):
+        return True
+    cmd = str((payload or {}).get("command") or "").strip().lower()
+    return any(k in cmd for k in ("whitelist", "ban ", "pardon", "lp user", "permission"))
+
+
 # ============================================================
 # Action queue
 # ============================================================
 
 async def enqueue_action(server: str, typ: str, payload: dict[str, Any], created_by: int | None) -> int:
     assert DB is not None
+    s = normalize_server(server)
+    if should_block_action_for_stale_config(typ, payload):
+        if not (await is_server_config_fresh(s, "paper")):
+            raise HTTPException(409, f"Config hash mismatch/stale for sensitive action on {s}")
     await DB.execute(
         "INSERT INTO actions (server, type, payload_json, created_at, created_by, status) VALUES (?,?,?,?,?, 'pending')",
-        (server, typ, json.dumps(payload, ensure_ascii=False), now_ts(), created_by),
+        (s, typ, json.dumps(payload, ensure_ascii=False), now_ts(), created_by),
     )
     await DB.commit()
     row = await db_fetchone("SELECT last_insert_rowid() AS id")
@@ -6320,6 +6493,86 @@ async def api_storefront_linked(request: Request):
             }
         )
     return {"ok": True, "discord_id": discord_id, "accounts": accounts}
+
+
+@api.get("/config/bundle/{agent_type}/{server}")
+async def get_config_bundle(request: Request, agent_type: str, server: str):
+    require_scope(request, "config:read")
+    s = normalize_server(server)
+    require_server_binding(request, s)
+    a = normalize_agent_type(agent_type)
+    if a not in ("paper", "velocity"):
+        raise HTTPException(400, "Unsupported agentType")
+
+    desired = await get_desired_config(a, s)
+    expires_at = datetime.fromtimestamp(now_ts() + int(desired["expires_in_seconds"]), tz=timezone.utc).isoformat()
+    unsigned = {
+        "version": int(desired["version"]),
+        "serverName": str(desired["server_name"]),
+        "endpoints": desired["endpoints"],
+        "keyId": CONFIG_SIGNING_KEY_ID,
+        "polling": {
+            "intervalSeconds": int(desired["poll_seconds"]),
+            "jitterSeconds": int(desired["poll_jitter_seconds"]),
+        },
+        "expiresAt": expires_at,
+    }
+    signature = sign_config_manifest(unsigned)
+    return {**unsigned, "signature": signature}
+
+
+@api.post("/config/report-applied")
+async def post_config_report_applied(request: Request):
+    require_scope(request, "config:report")
+    body = await request.json()
+    a = normalize_agent_type(str(body.get("agentType") or ""))
+    s = normalize_server(str(body.get("server") or ""))
+    node_id = truncate(str(body.get("nodeId") or ""), 120)
+    config_version = int(body.get("configVersion") or 0)
+    config_hash = truncate(str(body.get("configHash") or ""), 128)
+    key_id = truncate(str(body.get("keyId") or ""), 64)
+    details = body.get("details") if isinstance(body.get("details"), dict) else {}
+
+    if a not in ("paper", "velocity"):
+        raise HTTPException(400, "Unsupported agentType")
+    if not s or not node_id or config_version <= 0 or not config_hash:
+        raise HTTPException(400, "Missing required fields")
+
+    require_server_binding(request, s)
+    assert DB is not None
+    await DB.execute(
+        "INSERT INTO config_applied_reports(agent_type, server, node_id, config_version, config_hash, key_id, reported_at, details_json) VALUES (?,?,?,?,?,?,?,?)",
+        (a, s, node_id, config_version, config_hash, key_id, now_ts(), json.dumps(details, ensure_ascii=False)),
+    )
+    await DB.commit()
+    return {"ok": True}
+
+
+@api.get("/config/state")
+async def get_config_state(request: Request):
+    require_scope(request, "config:state")
+    assert DB is not None
+    rows = await db_fetchall(
+        "SELECT d.agent_type, d.server, d.version, d.updated_at, r.node_id, r.config_version, r.config_hash, r.reported_at "
+        "FROM config_desired d LEFT JOIN config_applied_reports r ON r.id = ("
+        "SELECT id FROM config_applied_reports r2 WHERE r2.agent_type=d.agent_type AND r2.server=d.server ORDER BY r2.reported_at DESC LIMIT 1) "
+        "ORDER BY d.agent_type, d.server"
+    )
+    items = []
+    for r in rows or []:
+        stale = (int(r["config_version"] or 0) != int(r["version"] or 0)) or ((now_ts() - int(r["reported_at"] or 0)) > CONFIG_EXPIRES_IN_SECONDS)
+        items.append({
+            "agentType": r["agent_type"],
+            "server": r["server"],
+            "desiredVersion": int(r["version"] or 0),
+            "desiredUpdatedAt": int(r["updated_at"] or 0),
+            "nodeId": r["node_id"],
+            "appliedVersion": int(r["config_version"] or 0),
+            "appliedHash": r["config_hash"],
+            "reportedAt": int(r["reported_at"] or 0),
+            "stale": bool(stale),
+        })
+    return {"ok": True, "items": items}
 
 
 @api.get("/status/summary")

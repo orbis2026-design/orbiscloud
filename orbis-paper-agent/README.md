@@ -9,3 +9,7 @@ Paper 1.21.11 backend execution plugin for Orbis Cloud.
 
 ## Compatibility stance
 Designed for Paper with Folia-safe scheduler discipline via `OrbisSchedulers`.
+
+
+### Signed Config Distribution
+The agent now fetches a signed config bundle from Orbis Cloud, validates `keyId` + signature, applies safe runtime fields, and reports active `configHash`/`configVersion`.
