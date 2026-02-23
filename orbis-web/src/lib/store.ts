@@ -11,6 +11,7 @@ export type ProductRow = {
   rarity: string;
   orbsPrice: number;
   imageUrl?: string;
+  tebexPackageId?: string;
   active: boolean;
 };
 
@@ -25,6 +26,7 @@ function normalize(r: any): ProductRow {
     rarity: r.rarity,
     orbsPrice: r.orbsPrice,
     imageUrl: typeof r.imageUrl === "string" ? r.imageUrl : undefined,
+    tebexPackageId: typeof r.tebexPackageId === "string" ? r.tebexPackageId : undefined,
     active: r.active,
   };
 }
