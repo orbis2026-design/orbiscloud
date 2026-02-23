@@ -9,3 +9,14 @@ Next.js storefront + admin UI for Orbis network operations.
 
 ## Cohesion notes
 When correctly configured, orbis-web provides commerce/control UX while Cloud + plugins enforce and execute game-side effects.
+
+## Host control API
+`/api/admin/control/service/{host}/{name}/{action}` brokers signed calls to host agents for `status|restart|stop|disable`.
+
+Required env for brokering:
+- `ORBIS_CONTROL_AGENT_URLS_JSON` (JSON map of host -> agent base URL)
+- `ORBIS_CONTROL_KEY_ID`
+- `ORBIS_CONTROL_SECRET`
+- `ORBIS_CONTROL_STEP_UP_TOKEN`
+- `ORBIS_CONTROL_CONFIRM_TOKEN`
+- `ORBIS_CONTROL_STEP_UP_MAX_AGE_SECONDS` (optional)

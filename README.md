@@ -5,6 +5,7 @@ OrbisCloud is a multi-service Minecraft network backend that combines:
 - **orbis-velocity-link**: Velocity edge plugin for link/auth/maintenance decisions.
 - **orbis-paper-agent**: Paper/Folia-compatible execution agent for in-game actions.
 - **orbis-web**: Next.js webstore/admin surface.
+- **orbis-host-agent**: host-local signed service control daemon (systemd/panel wrapper bridge).
 
 This documentation set was refreshed to focus on production operations, failure handling, and cross-service cohesion.
 
