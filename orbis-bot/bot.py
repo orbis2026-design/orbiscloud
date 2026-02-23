@@ -142,6 +142,8 @@ TEBEX_IP_ENFORCE = (os.getenv("TEBEX_IP_ENFORCE") or "false").lower() == "true"
 TEBEX_ALLOWED_IPS = {ip.strip() for ip in (os.getenv("TEBEX_ALLOWED_IPS") or "18.209.80.3,54.87.231.232").split(",") if ip.strip()}
 
 TEBEX_MAP_PATH = Path(__file__).with_name("tebex_map.json")
+TEBEX_POLICY_PATH = Path(__file__).with_name("tebex_policy.json")
+TEBEX_POLICY_COOLDOWN_SECONDS = int(os.getenv("TEBEX_POLICY_COOLDOWN_SECONDS") or "300")
 
 # Social + Rewards configuration (file-driven to reduce bot updates)
 FEATURES_PATH = Path(__file__).with_name("features.json")
@@ -150,6 +152,18 @@ REWARDS_PATH = Path(__file__).with_name("rewards.json")
 SOCIAL_DEFAULT_PARTY_MAX = int(os.getenv("SOCIAL_DEFAULT_PARTY_MAX") or "6")
 SOCIAL_CFG: dict[str, Any] = {}
 REWARDS_CFG: list[dict[str, Any]] = []
+
+DEFAULT_TEBEX_POLICY: dict[str, Any] = {
+    "webhook_mode": "enabled",
+    "strict_uuid_required": bool(TEBEX_REQUIRE_CUSTOM_UUID),
+    "replay_lock_behavior": "enforce",
+    "cooldown_seconds": TEBEX_POLICY_COOLDOWN_SECONDS,
+    "updated_at": None,
+    "updated_by": None,
+}
+TEBEX_POLICY_STATE: dict[str, Any] = dict(DEFAULT_TEBEX_POLICY)
+TEBEX_POLICY_LAST_GOOD: dict[str, Any] = dict(DEFAULT_TEBEX_POLICY)
+TEBEX_POLICY_LOCK = asyncio.Lock()
 
 
 
@@ -247,6 +261,81 @@ def ui_action_card(
 # Social/Rewards config (file-driven)
 # ============================================================
 
+
+
+def _policy_value_hash(policy: dict[str, Any]) -> str:
+    payload = {
+        "webhook_mode": policy.get("webhook_mode"),
+        "strict_uuid_required": bool(policy.get("strict_uuid_required")),
+        "replay_lock_behavior": policy.get("replay_lock_behavior"),
+        "cooldown_seconds": int(policy.get("cooldown_seconds") or TEBEX_POLICY_COOLDOWN_SECONDS),
+    }
+    canon = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canon.encode("utf-8")).hexdigest()
+
+
+def _normalize_tebex_policy(raw: dict[str, Any] | None) -> dict[str, Any]:
+    src = raw if isinstance(raw, dict) else {}
+    mode = str(src.get("webhook_mode") or "enabled").strip().lower()
+    if mode not in {"enabled", "paused"}:
+        mode = "enabled"
+    replay = str(src.get("replay_lock_behavior") or "enforce").strip().lower()
+    if replay not in {"enforce", "log_only"}:
+        replay = "enforce"
+    cooldown = src.get("cooldown_seconds")
+    if not isinstance(cooldown, int) or cooldown < 0:
+        cooldown = TEBEX_POLICY_COOLDOWN_SECONDS
+    return {
+        "webhook_mode": mode,
+        "strict_uuid_required": bool(src.get("strict_uuid_required", TEBEX_REQUIRE_CUSTOM_UUID)),
+        "replay_lock_behavior": replay,
+        "cooldown_seconds": cooldown,
+        "updated_at": src.get("updated_at"),
+        "updated_by": src.get("updated_by"),
+    }
+
+
+def _load_tebex_policy_file() -> tuple[dict[str, Any], dict[str, Any]]:
+    if not TEBEX_POLICY_PATH.exists():
+        d = dict(DEFAULT_TEBEX_POLICY)
+        return d, d
+    try:
+        raw = json.loads(TEBEX_POLICY_PATH.read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and "current" in raw:
+            current = _normalize_tebex_policy(raw.get("current") if isinstance(raw.get("current"), dict) else {})
+            last_good = _normalize_tebex_policy(raw.get("last_good") if isinstance(raw.get("last_good"), dict) else current)
+            return current, last_good
+        current = _normalize_tebex_policy(raw if isinstance(raw, dict) else {})
+        return current, current
+    except Exception:
+        d = dict(DEFAULT_TEBEX_POLICY)
+        return d, d
+
+
+def _persist_tebex_policy(current: dict[str, Any], last_good: dict[str, Any]) -> None:
+    payload = {
+        "current": _normalize_tebex_policy(current),
+        "last_good": _normalize_tebex_policy(last_good),
+        "saved_at": now_ts(),
+    }
+    TEBEX_POLICY_PATH.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+
+
+def get_tebex_policy() -> dict[str, Any]:
+    return dict(TEBEX_POLICY_STATE)
+
+
+def load_tebex_policy() -> None:
+    global TEBEX_POLICY_STATE, TEBEX_POLICY_LAST_GOOD
+    current, last_good = _load_tebex_policy_file()
+    TEBEX_POLICY_STATE = current
+    TEBEX_POLICY_LAST_GOOD = last_good
+    if not TEBEX_POLICY_PATH.exists():
+        _persist_tebex_policy(TEBEX_POLICY_STATE, TEBEX_POLICY_LAST_GOOD)
+
+
+def tebex_policy_requires_uuid() -> bool:
+    return bool(TEBEX_POLICY_STATE.get("strict_uuid_required", True))
 def _load_json_file(path: Path, default: Any) -> Any:
     try:
         if not path.exists():
@@ -486,7 +575,7 @@ async def process_tebex_event(event_id: str, payload: dict[str, Any]) -> None:
             # This prevents spoofed identities from classic Tebex store checkouts.
             payment_custom = _tebex_pick_custom(subj)
             custom_uuid = _tebex_custom_uuid(payment_custom)
-            if TEBEX_REQUIRE_CUSTOM_UUID and not custom_uuid:
+            if tebex_policy_requires_uuid() and not custom_uuid:
                 await tebex_event_update(event_id, "rejected", "missing custom.orbis_uuid")
                 await tebex_fulfillment_add(event_id, None, None, None, None, None, "rejected", "missing custom.orbis_uuid")
                 await log_tebex(f"⛔ Tebex: payment.completed `{event_id}` rejected (missing custom.orbis_uuid)")
@@ -692,7 +781,7 @@ async def process_tebex_payment_completed(event_id: str, payment: dict[str, Any]
             _nm, _uuid, _src = await mc_lookup_name(ign)
             uuid = _uuid
 
-        if TEBEX_REQUIRE_CUSTOM_UUID and not custom_uuid:
+        if tebex_policy_requires_uuid() and not custom_uuid:
             # If you're using the Orbis storefront, missing custom UUID usually means spoofable identity.
             # Fail safely for mapped products.
             await tebex_fulfillment_add(event_id, product_id, product_name, ign, uuid, None, "error", "missing custom.orbis_uuid")
@@ -5526,6 +5615,104 @@ async def actions_ack(request: Request):
     )
     return {"ok": True}
 
+
+
+async def tebex_policy_update(input_data: dict[str, Any], actor: str, reason: str, ticket_id: str | None) -> dict[str, Any]:
+    async with TEBEX_POLICY_LOCK:
+        now = now_ts()
+        prev = dict(TEBEX_POLICY_STATE)
+        cooldown_seconds = int(prev.get("cooldown_seconds") or TEBEX_POLICY_COOLDOWN_SECONDS)
+        updated_at = int(prev.get("updated_at") or 0)
+        if updated_at and now < (updated_at + cooldown_seconds):
+            raise HTTPException(409, f"Cooldown active ({updated_at + cooldown_seconds - now}s remaining)")
+
+        merged = dict(prev)
+        for key in ("webhook_mode", "strict_uuid_required", "replay_lock_behavior", "cooldown_seconds"):
+            if key in input_data:
+                merged[key] = input_data[key]
+        next_policy = _normalize_tebex_policy(merged)
+        next_policy["updated_at"] = now
+        next_policy["updated_by"] = actor
+
+        TEBEX_POLICY_STATE.clear()
+        TEBEX_POLICY_STATE.update(next_policy)
+        TEBEX_POLICY_LAST_GOOD.clear()
+        TEBEX_POLICY_LAST_GOOD.update(next_policy)
+        _persist_tebex_policy(TEBEX_POLICY_STATE, TEBEX_POLICY_LAST_GOOD)
+
+        details = {
+            "reason": reason,
+            "ticket_id": ticket_id,
+            "operator": actor,
+            "previous_hash": _policy_value_hash(prev),
+            "new_hash": _policy_value_hash(next_policy),
+            "previous": prev,
+            "current": next_policy,
+        }
+        await audit(None, "tebex_policy_update", details, True)
+        return dict(next_policy)
+
+
+async def tebex_policy_rollback(actor: str, reason: str, ticket_id: str | None) -> dict[str, Any]:
+    async with TEBEX_POLICY_LOCK:
+        now = now_ts()
+        prev = dict(TEBEX_POLICY_STATE)
+        target = _normalize_tebex_policy(dict(TEBEX_POLICY_LAST_GOOD))
+        target["updated_at"] = now
+        target["updated_by"] = actor
+        TEBEX_POLICY_STATE.clear()
+        TEBEX_POLICY_STATE.update(target)
+        _persist_tebex_policy(TEBEX_POLICY_STATE, TEBEX_POLICY_LAST_GOOD)
+
+        details = {
+            "reason": reason,
+            "ticket_id": ticket_id,
+            "operator": actor,
+            "previous_hash": _policy_value_hash(prev),
+            "new_hash": _policy_value_hash(target),
+            "previous": prev,
+            "current": target,
+        }
+        await audit(None, "tebex_policy_rollback", details, True)
+        return dict(target)
+
+
+@api.get("/config/tebex/policy")
+async def tebex_policy_get(request: Request):
+    require_scope(request, "config:tebex:read")
+    return {"policy": get_tebex_policy(), "hash": _policy_value_hash(get_tebex_policy())}
+
+
+@api.post("/config/tebex/policy")
+async def tebex_policy_set(request: Request):
+    require_scope(request, "config:tebex:write")
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Bad JSON")
+    reason = str(body.get("reason") or "").strip()
+    ticket_id = str(body.get("ticket_id") or "").strip() or None
+    operator = str(body.get("operator") or "storefront").strip()[:120]
+    if not reason:
+        raise HTTPException(400, "Missing reason")
+    policy_patch = body.get("policy") if isinstance(body.get("policy"), dict) else {}
+    updated = await tebex_policy_update(policy_patch, operator, reason, ticket_id)
+    return {"ok": True, "policy": updated, "hash": _policy_value_hash(updated)}
+
+
+@api.post("/config/tebex/policy/rollback")
+async def tebex_policy_rollback_api(request: Request):
+    require_scope(request, "config:tebex:write")
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Bad JSON")
+    reason = str(body.get("reason") or "").strip()
+    ticket_id = str(body.get("ticket_id") or "").strip() or None
+    operator = str(body.get("operator") or "storefront").strip()[:120]
+    if not reason:
+        raise HTTPException(400, "Missing reason")
+    policy = await tebex_policy_rollback(operator, reason, ticket_id)
+    return {"ok": True, "policy": policy, "hash": _policy_value_hash(policy)}
+
 @api.post("/tebex/webhook")
 async def tebex_webhook(request: Request):
     """
@@ -5540,6 +5727,10 @@ async def tebex_webhook(request: Request):
         raise HTTPException(404, "Not configured")
 
     body = await request.body()
+
+    policy = get_tebex_policy()
+    if str(policy.get("webhook_mode") or "enabled") != "enabled":
+        raise HTTPException(503, "Webhook intake is paused by policy")
 
     if TEBEX_IP_ENFORCE:
         ip = ""
@@ -5570,7 +5761,11 @@ async def tebex_webhook(request: Request):
     raw_json = truncate(body.decode("utf-8", errors="ignore"), 20000)
     inserted = await tebex_event_try_insert(event_id, event_type, raw_json)
     if not inserted:
-        return {"ok": True, "duplicate": True}
+        replay_behavior = str(policy.get("replay_lock_behavior") or "enforce")
+        await audit(None, "tebex_replay", {"id": event_id, "type": event_type, "behavior": replay_behavior}, replay_behavior != "enforce")
+        if replay_behavior == "enforce":
+            raise HTTPException(409, "Replay locked")
+        return {"ok": True, "duplicate": True, "replay": "logged"}
 
     # Validation handshake: respond with {"id": "<webhook id>"}
     if event_type == "validation.webhook":
@@ -6403,6 +6598,8 @@ async def main():
     await db_init()
     await db_init_social()
     reload_social_configs()
+    load_tebex_map()
+    load_tebex_policy()
     HTTP = httpx.AsyncClient(timeout=5.0)
 
     # Best-effort DB persistence for nonces (buffered)
