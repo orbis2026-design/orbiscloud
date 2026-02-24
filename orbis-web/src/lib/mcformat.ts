@@ -17,8 +17,48 @@ const COLOR_MAP: Record<string, string> = {
   f: "text-white",
 };
 
+const NAMED_COLOR_MAP: Record<string, string> = {
+  black: "#000000",
+  dark_blue: "#0000AA",
+  dark_green: "#00AA00",
+  dark_aqua: "#00AAAA",
+  dark_red: "#AA0000",
+  dark_purple: "#AA00AA",
+  gold: "#FFAA00",
+  gray: "#AAAAAA",
+  dark_gray: "#555555",
+  blue: "#5555FF",
+  green: "#55FF55",
+  aqua: "#55FFFF",
+  red: "#FF5555",
+  light_purple: "#FF55FF",
+  yellow: "#FFFF55",
+  white: "#FFFFFF",
+};
+
+function normalizeGradientColor(raw: string): string | null {
+  const color = raw.trim().toLowerCase();
+  if (/^#[0-9a-f]{6}$/i.test(color)) return color;
+  return NAMED_COLOR_MAP[color] ?? null;
+}
+
+export function renderMiniMessageToHtml(input: string): string {
+  const gradientRegex = /<gradient:([^:>]+):([^>]+)>([\s\S]*?)<\/gradient>/gi;
+
+  return input.replace(gradientRegex, (_full, rawFrom, rawTo, rawText) => {
+    const from = normalizeGradientColor(String(rawFrom));
+    const to = normalizeGradientColor(String(rawTo));
+    const text = String(rawText ?? "");
+
+    if (!from || !to) {
+      return text;
+    }
+
+    return `<span style="background-image:linear-gradient(to right, ${from}, ${to});-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;">${text}</span>`;
+  });
+}
+
 export function splitMinecraftFormatting(line: string): { cls: string; text: string }[] {
-  // Very small subset: color codes and reset. Keep it predictable.
   const parts: { cls: string; text: string }[] = [];
   let cls = "text-white/80";
   let buf = "";

@@ -163,12 +163,14 @@ model Product {
 }
 
 model SiteSettings {
-  id          Int      @id @default(1)
-  theme       Json     @default("{}")
-  store       Json     @default("{}")
-  updatedAt   DateTime @updatedAt
-  updatedById String?
-  updatedBy   User?    @relation("settingsEdits", fields: [updatedById], references: [id])
+  id                 Int      @id @default(1)
+  theme              Json     @default("{}")
+  store              Json     @default("{}")
+  backgroundImageUrl String?  @default("")
+  logoUrl            String?  @default("")
+  updatedAt          DateTime @updatedAt
+  updatedById        String?
+  updatedBy          User?    @relation("settingsEdits", fields: [updatedById], references: [id])
 
   @@map("site_settings")
 }
