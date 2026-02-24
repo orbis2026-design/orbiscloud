@@ -24,26 +24,36 @@ export async function updateSettingsAction(input: z.infer<typeof jsonSchema>) {
   if (!parsed.success) throw new Error("Invalid settings input");
 
   const theme = parseJson(parsed.data.themeJson);
-  const store = parseJson(parsed.data.storeJson);
+  const store = parseJson(parsed.data.storeJson) as Record<string, unknown>;
+  const backgroundImageUrl = parsed.data.backgroundImageUrl ?? "";
+  const logoUrl = parsed.data.logoUrl ?? "";
+
+  const nextStore = {
+    ...store,
+    backgroundImageUrl,
+    logoUrl,
+  };
 
   await ensureSiteSettingsRow();
+
+  let updatedById: string | null = session.user?.id ?? null;
+  if (updatedById) {
+    const existingUser = await prisma.user.findUnique({ where: { id: updatedById }, select: { id: true } });
+    if (!existingUser) updatedById = null;
+  }
 
   await prisma.siteSettings.upsert({
     where: { id: 1 },
     update: {
       theme,
-      store,
-      backgroundImageUrl: parsed.data.backgroundImageUrl ?? "",
-      logoUrl: parsed.data.logoUrl ?? "",
-      updatedById: session.user!.id,
+      store: nextStore,
+      updatedById,
     },
     create: {
       id: 1,
       theme,
-      store,
-      backgroundImageUrl: parsed.data.backgroundImageUrl ?? "",
-      logoUrl: parsed.data.logoUrl ?? "",
-      updatedById: session.user!.id,
+      store: nextStore,
+      updatedById,
     },
   });
 
