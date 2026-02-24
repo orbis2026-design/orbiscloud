@@ -35,3 +35,49 @@ This documentation set was refreshed to focus on production operations, failure 
 ## Edge and identity routing note
 - Production `orbis-web` auth is expected behind Cloudflare with DNS managed via Spaceship (or an equivalent registrar + authoritative DNS setup).
 - Discord OAuth callback hostnames must match the public HTTPS web origin used by `AUTH_URL`; localhost callbacks are dev-only.
+
+## Supported cloud auth operation modes
+
+Orbis Cloud supports two production operation modes for storefront/control authorization. Both modes use signed web→cloud service credentials; the difference is whether a Discord operator bearer token is also present in the session.
+
+### 1) Operator-token mode (Discord token present)
+
+Use this mode when an authenticated Discord operator session is expected for privileged operator workflows.
+
+Mandatory env keys (example values):
+
+| Key | Example value |
+| --- | --- |
+| `ORBIS_CLOUD_BASE_URL` | `https://cloud.example.net` |
+| `ORBIS_STOREFRONT_KEY_ID` | `storefront-prod-v1` |
+| `ORBIS_STOREFRONT_SECRET` | `base64:ZmFrZS1zdG9yZWZyb250LXNlY3JldA==` |
+| `ORBIS_CONTROL_AGENT_URLS_JSON` | `{"alpha":"https://host-alpha.internal:8443","beta":"https://host-beta.internal:8443"}` |
+| `ORBIS_CONTROL_KEY_ID` | `control-prod-v1` |
+| `ORBIS_CONTROL_SECRET` | `base64:ZmFrZS1jb250cm9sLXNlY3JldA==` |
+| `ORBIS_CONTROL_KEY_SCOPES_JSON` | `["control.agent.invoke","control.agent.read","control.host.direct"]` |
+| `ORBIS_CLOUD_TO_HOST_REQUIRED_SCOPES_JSON` | `["control.host.direct"]` |
+
+### 2) Service-token mode (signed web→cloud only)
+
+Use this mode when Discord bearer tokens are intentionally absent and all calls rely on signed service credentials.
+
+Mandatory env keys (example values):
+
+| Key | Example value |
+| --- | --- |
+| `ORBIS_CLOUD_BASE_URL` | `https://cloud.example.net` |
+| `ORBIS_STOREFRONT_KEY_ID` | `storefront-service-v1` |
+| `ORBIS_STOREFRONT_SECRET` | `base64:ZmFrZS1zZXJ2aWNlLXN0b3JlZnJvbnQtc2VjcmV0` |
+| `ORBIS_CONTROL_AGENT_URLS_JSON` | `{"alpha":"https://host-alpha.internal:8443"}` |
+| `ORBIS_CONTROL_KEY_ID` | `control-service-v1` |
+| `ORBIS_CONTROL_SECRET` | `base64:ZmFrZS1zZXJ2aWNlLWNvbnRyb2wtc2VjcmV0` |
+| `ORBIS_CONTROL_KEY_SCOPES_JSON` | `["control.agent.invoke","control.host.direct"]` |
+| `ORBIS_CLOUD_TO_HOST_REQUIRED_SCOPES_JSON` | `["control.host.direct"]` |
+
+### Troubleshooting quick map
+
+| Error text (example) | Likely cause |
+| --- | --- |
+| `Missing Discord access token` | Running an operator-only endpoint in service-token mode, or Discord session/OAuth context was not propagated. |
+| `Missing required direct scope: control.host.direct` | `ORBIS_CONTROL_KEY_SCOPES_JSON` does not include the direct host scope required by `ORBIS_CLOUD_TO_HOST_REQUIRED_SCOPES_JSON`. |
+| `Unknown host key` / `Unknown host target` | Host key in request is absent from `ORBIS_CONTROL_AGENT_URLS_JSON` or JSON is malformed/unreadable at boot. |
