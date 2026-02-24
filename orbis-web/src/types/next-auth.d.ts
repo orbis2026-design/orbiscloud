@@ -7,6 +7,7 @@ declare module "next-auth" {
     discordUsername?: string;
     ownerStepUpRequired?: boolean;
     isOwner?: boolean;
+    roleCheckedAt?: number;
     user?: {
       id: string;
       username: string;
@@ -28,5 +29,6 @@ declare module "next-auth/jwt" {
     discordId?: string;
     discordUsername?: string;
     isOwner?: boolean;
+    roleCheckedAt?: number;
   }
 }

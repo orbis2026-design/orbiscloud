@@ -8,6 +8,8 @@ import { configuredOwnerDiscordIds, logOwnerEnvStartup } from "@/lib/owner-confi
 
 logOwnerEnvStartup("orbis-web");
 
+const ROLE_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
+
 export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: [
     Discord({
@@ -25,6 +27,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   callbacks: {
     async jwt({ token, user, account, profile }) {
       const configuredOwnerIds = configuredOwnerDiscordIds();
+      const now = Date.now();
+      const previousRole = (token as any).role === "ADMIN" ? "ADMIN" : "USER";
+      const roleCheckedAt = Number((token as any).roleCheckedAt ?? 0);
+      const shouldRefreshRoles =
+        account?.provider === "discord" ||
+        !Number.isFinite(roleCheckedAt) ||
+        roleCheckedAt <= 0 ||
+        now - roleCheckedAt >= ROLE_REFRESH_INTERVAL_MS;
 
       if (account?.provider === "discord") {
         if (account.access_token) token.accessToken = account.access_token;
@@ -37,7 +47,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
         const discordId = String(token.discordId ?? "").trim();
         const discordUsername = String(token.discordUsername ?? "").trim();
-        const accessToken = String(token.accessToken ?? "").trim();
         const discordEmail =
           typeof (profile as any)?.email === "string"
             ? (profile as any).email
@@ -54,28 +63,50 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           token.uid = dbUser.id;
         }
 
+        token.username = token.discordUsername ?? token.username ?? "";
+      }
+
+      if (shouldRefreshRoles) {
+        const discordId = String(token.discordId ?? "").trim();
+        const accessToken = String(token.accessToken ?? "").trim();
+        const isConfiguredOwner = configuredOwnerIds.has(discordId);
+
         if (discordId && accessToken) {
           try {
             const access = await fetchStorefrontAccess({ discordAccessToken: accessToken });
-            const isConfiguredOwner = configuredOwnerIds.has(discordId);
             token.role = access.isAdmin || access.isOwner || isConfiguredOwner ? "ADMIN" : "USER";
             token.isOwner = access.isOwner || isConfiguredOwner;
           } catch {
-            const isConfiguredOwner = configuredOwnerIds.has(discordId);
             token.role = isConfiguredOwner ? "ADMIN" : "USER";
             token.isOwner = isConfiguredOwner;
           }
         } else {
-          const isConfiguredOwner = configuredOwnerIds.has(discordId);
           token.role = isConfiguredOwner ? "ADMIN" : "USER";
           token.isOwner = isConfiguredOwner;
         }
 
-        token.username = token.discordUsername ?? token.username ?? "";
+        (token as any).roleCheckedAt = now;
       }
 
       if (!(token as any).role) {
         (token as any).role = (token as any).isOwner ? "ADMIN" : "USER";
+      }
+
+      const currentRole = (token as any).role === "ADMIN" ? "ADMIN" : "USER";
+      if (token.discordId && previousRole !== currentRole) {
+        await auditLog({
+          actorUserId: (token as any).uid ?? null,
+          actorEmail: (token as any).email ?? null,
+          action: "auth.role_transition",
+          targetType: "user",
+          targetId: (token as any).uid ?? null,
+          metadata: {
+            discordId: token.discordId,
+            fromRole: previousRole,
+            toRole: currentRole,
+            transition: `${previousRole} -> ${currentRole}`,
+          },
+        });
       }
 
       return token;
@@ -100,6 +131,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       (session as any).accessToken = (token as any).accessToken;
       (session as any).discordId = (token as any).discordId;
       (session as any).discordUsername = (token as any).discordUsername;
+      (session as any).roleCheckedAt = (token as any).roleCheckedAt;
       (session as any).ownerStepUpRequired = ownerStepUpRequired;
       (session as any).isOwner = isOwner;
       return session;
