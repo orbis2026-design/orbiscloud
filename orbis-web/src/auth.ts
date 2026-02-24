@@ -117,8 +117,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       const uid = (token as any).uid as string | undefined;
       let ownerStepUpRequired = false;
       if (role === "ADMIN" && uid) {
-        const active = await hasActivePrivilegeSession({ userId: uid, scope: "OWNER" });
-        ownerStepUpRequired = !Boolean(active);
+        try {
+          const active = await hasActivePrivilegeSession({ userId: uid, scope: "OWNER" });
+          ownerStepUpRequired = !Boolean(active);
+        } catch {
+          ownerStepUpRequired = true;
+        }
       }
 
       if (session.user) {

@@ -93,6 +93,8 @@ pnpm build
 pnpm start
 ```
 
+> Runbook requirement: always execute `pnpm prisma:deploy` before each app rollout so `MfaMethod` and `PrivilegeSession` exist before traffic is shifted.
+
 ### orbis-web production auth prerequisites
 - DNS hostname is delegated from Spaceship and resolves publicly.
 - Cloudflare fronts the hostname with valid HTTPS (`Full (strict)` recommended).
@@ -113,6 +115,6 @@ Recommended pattern:
 - Treat repo `.env*` only as local/dev templates.
 
 ## 8) Health checks
-- Cloud: `GET /health`
+- Cloud: `GET /health` (returns `503` when required DB tables are not ready).
 - Velocity/Paper: startup logs free from auth/signature errors.
 - Web: load storefront/admin pages and validate API connectivity.
