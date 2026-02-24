@@ -4,6 +4,7 @@ import { hasRole } from "@/lib/rbac";
 import { headers } from "next/headers";
 import { auditLog } from "@/lib/audit";
 import { hasActivePrivilegeSession, sha256Text } from "@/lib/mfa";
+import { configuredOwnerDiscordIds } from "@/lib/owner-config";
 
 export async function requireSession() {
   const session = await auth();
@@ -32,14 +33,6 @@ export async function requireRole(allowed: UserRole[]) {
   return session;
 }
 
-function configuredOwnerDiscordIds(): Set<string> {
-  return new Set(
-    (process.env.ORBIS_OWNER_DISCORD_IDS ?? "")
-      .split(",")
-      .map((id) => id.trim())
-      .filter(Boolean),
-  );
-}
 
 function readOwnerPolicyFromHeaders(h: Headers) {
   const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || null;

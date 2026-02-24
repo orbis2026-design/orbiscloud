@@ -4,6 +4,9 @@ import { auditLog } from "@/lib/audit";
 import { ensureDiscordUser } from "@/lib/auth-user";
 import { hasActivePrivilegeSession } from "@/lib/mfa";
 import { fetchStorefrontAccess } from "@/lib/orbis-cloud";
+import { configuredOwnerDiscordIds, logOwnerEnvStartup } from "@/lib/owner-config";
+
+logOwnerEnvStartup("orbis-web");
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: [
@@ -21,12 +24,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   },
   callbacks: {
     async jwt({ token, user, account, profile }) {
-      const configuredOwnerIds = new Set(
-        (process.env.ORBIS_OWNER_DISCORD_IDS ?? "")
-          .split(",")
-          .map((id) => id.trim())
-          .filter(Boolean),
-      );
+      const configuredOwnerIds = configuredOwnerDiscordIds();
 
       if (account?.provider === "discord") {
         if (account.access_token) token.accessToken = account.access_token;
