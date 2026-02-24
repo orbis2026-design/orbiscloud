@@ -1,21 +1,19 @@
 import React from "react";
 import { auth } from "@/auth";
-import { GradientText } from "@/components/gradient-text";
 import { CartBadge } from "@/components/cart-badge";
 import { SmartLink } from "@/components/smart-link";
 import { getThemeSettings } from "@/lib/settings";
 import { ServerIpBadge } from "@/components/server-ip-badge";
 import { AccountLinkedChip } from "@/components/account-linked-chip";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { Header } from "@/components/Header";
 import { getStoreSettings } from "@/lib/settings";
 import { resolveSessionPrivileges } from "@/lib/session";
 
 const tabs = [
-  { href: "/store/category/ranks", label: "Ranks" },
-  { href: "/store/category/crates", label: "Crates" },
-  { href: "/store/category/passes", label: "Battle Pass" },
-  { href: "/store/category/orbs", label: "Orbs" },
+  { href: "/store/category/ranks", label: "Ranks", gradient: "from-amber-300 via-yellow-400 to-orange-500" },
+  { href: "/store/category/cosmetics", label: "Cosmetics", gradient: "from-cyan-300 via-sky-400 to-blue-500" },
+  { href: "/store/category/passes", label: "Battle Pass", gradient: "from-violet-300 via-purple-400 to-fuchsia-500" },
+  { href: "/store/category/orbs", label: "Orbs", gradient: "from-emerald-300 via-teal-400 to-cyan-500" },
 ];
 
 export async function SiteHeader() {
@@ -26,30 +24,39 @@ export async function SiteHeader() {
   const serverIp = process.env.NEXT_PUBLIC_SERVER_IP?.trim() || "mc.playorbis.org";
 
   return (
-    <header className="sticky top-0 z-40 border-b border-white/10 bg-slate-950/70 backdrop-blur">
-      <div className="container flex h-14 items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <SmartLink href="/" className="flex h-9 min-w-64 items-center overflow-visible font-semibold tracking-tight">
-            <GradientText text={theme.brandName} className="w-full truncate text-lg leading-none" />
-          </SmartLink>
-          <ServerIpBadge ip={serverIp} />
-        </div>
+    <header className="sticky top-0 z-40 border-b border-white/10 bg-black/50 backdrop-blur-md">
+      <div className="flex items-center justify-between gap-4 px-4 py-4 sm:px-6">
+        <SmartLink href="/" className="flex min-w-0 items-center gap-3">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-white/20 bg-white/5 text-[10px] font-semibold uppercase tracking-wider text-white/60">
+            {store.logoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={store.logoUrl} alt="Store logo" className="h-full w-full object-cover" />
+            ) : (
+              "Logo"
+            )}
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-sm text-white/65">{theme.brandName}</div>
+            <div className="truncate text-lg font-semibold tracking-tight text-white">Store</div>
+          </div>
+        </SmartLink>
 
-        <nav className="hidden md:flex items-center gap-1">
-          {tabs.map((t) => (
-            <SmartLink
-              key={t.href}
-              href={t.href}
-              className="rounded-xl px-3 py-2 text-sm text-white/70 hover:bg-white/5 hover:text-white"
-            >
-              {t.label}
+        <nav className="hidden items-center gap-6 md:flex">
+          {tabs.map((tab) => (
+            <SmartLink key={tab.href} href={tab.href} className="text-sm font-semibold tracking-wide transition hover:brightness-110">
+              <span className={`bg-gradient-to-r ${tab.gradient} bg-clip-text text-transparent`}>{tab.label}</span>
             </SmartLink>
           ))}
         </nav>
 
         <div className="flex items-center gap-2">
-          <Header options={store.currencyOptions ?? [{ code: "USD", symbol: "$", label: "USD" }]} fallbackCode={store.currencyCode ?? "USD"} />
-          <ThemeToggle />
+          <div className="mr-2">
+            <ServerIpBadge ip={serverIp} label="Server IP" />
+          </div>
+          <Header
+            options={store.currencyOptions ?? [{ code: "USD", symbol: "$", label: "USD" }]}
+            fallbackCode={store.currencyCode ?? "USD"}
+          />
           <AccountLinkedChip />
           {session?.user && hasAdminAccess ? (
             <SmartLink
@@ -74,6 +81,14 @@ export async function SiteHeader() {
           <CartBadge />
         </div>
       </div>
+
+      <nav className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-white/10 px-4 pb-3 pt-2 md:hidden sm:px-6">
+        {tabs.map((tab) => (
+          <SmartLink key={tab.href} href={tab.href} className="text-sm font-semibold">
+            <span className={`bg-gradient-to-r ${tab.gradient} bg-clip-text text-transparent`}>{tab.label}</span>
+          </SmartLink>
+        ))}
+      </nav>
     </header>
   );
 }
