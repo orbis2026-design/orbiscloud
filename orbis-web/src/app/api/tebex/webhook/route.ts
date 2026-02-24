@@ -24,7 +24,10 @@ function deriveEventType(payload: any): string {
   return String(payload?.type || payload?.event_type || payload?.event || "unknown");
 }
 
-function purchaserIdentity(payload: any): { purchaserUuid: string | null; purchaserDiscordId: string | null } {
+function purchaserIdentity(payload: any): {
+  purchaserUuid: string | null;
+  purchaserDiscordId: string | null;
+} {
   const custom =
     payload?.subject?.custom ??
     payload?.subject?.custom_fields ??
@@ -47,6 +50,39 @@ function finalizedReceiverIgn(payload: any): string | null {
     {};
   const value = String(custom?.finalized_receiver_ign || "").trim();
   return value || null;
+}
+
+function checkoutReferenceId(payload: any): string | null {
+  const custom =
+    payload?.subject?.custom ??
+    payload?.subject?.custom_fields ??
+    payload?.custom ??
+    payload?.custom_fields ??
+    {};
+  const value = String(custom?.checkout_reference_id || "").trim();
+  return value || null;
+}
+
+function transactionMetadata(payload: any): {
+  basketIdent: string | null;
+  transactionId: string | null;
+} {
+  const subject = payload?.subject ?? {};
+  const basketIdent = String(
+    subject?.basket?.ident ||
+      subject?.basket_ident ||
+      payload?.basket?.ident ||
+      payload?.basket_ident ||
+      "",
+  ).trim();
+  const transactionId = String(
+    subject?.transaction_id || payload?.transaction_id || payload?.id || payload?.event_id || "",
+  ).trim();
+
+  return {
+    basketIdent: basketIdent || null,
+    transactionId: transactionId || null,
+  };
 }
 
 async function logWebhookEvent(type: string, metadata: Prisma.InputJsonObject) {
@@ -85,6 +121,8 @@ export async function POST(req: Request) {
   }
 
   const finalizedIgn = finalizedReceiverIgn(payload);
+  const referenceId = checkoutReferenceId(payload);
+  const txMeta = transactionMetadata(payload);
   const purchaser = purchaserIdentity(payload);
   if (!finalizedIgn) {
     await logWebhookEvent("tebex.webhook.rejected", {
@@ -92,6 +130,9 @@ export async function POST(req: Request) {
       reason: "missing_finalized_receiver_ign",
       purchaserUuid: purchaser.purchaserUuid,
       purchaserDiscordId: purchaser.purchaserDiscordId,
+      checkoutReferenceId: referenceId,
+      basketIdent: txMeta.basketIdent,
+      transactionId: txMeta.transactionId,
     });
     return NextResponse.json({ error: "Missing finalized receiver IGN", traceId }, { status: 400 });
   }
@@ -110,6 +151,9 @@ export async function POST(req: Request) {
       finalizedIgn,
       purchaserUuid: purchaser.purchaserUuid,
       purchaserDiscordId: purchaser.purchaserDiscordId,
+      checkoutReferenceId: referenceId,
+      basketIdent: txMeta.basketIdent,
+      transactionId: txMeta.transactionId,
     });
     return NextResponse.json({ ok: true, duplicate: true, id: existing.id, traceId });
   }
@@ -126,6 +170,27 @@ export async function POST(req: Request) {
     select: { id: true },
   });
 
+  await prisma.tebexEvent.update({
+    where: { id: row.id },
+    data: {
+      status: "PROCESSED",
+      processedAt: new Date(),
+    },
+  });
+
+  await logWebhookEvent("tebex.fulfillment.acknowledged", {
+    traceId,
+    eventId: row.id,
+    idempotencyKey,
+    eventType,
+    finalizedIgn,
+    purchaserUuid: purchaser.purchaserUuid,
+    purchaserDiscordId: purchaser.purchaserDiscordId,
+    checkoutReferenceId: referenceId,
+    basketIdent: txMeta.basketIdent,
+    transactionId: txMeta.transactionId,
+  });
+
   await logWebhookEvent("tebex.webhook.accepted", {
     traceId,
     duplicate: false,
@@ -135,6 +200,9 @@ export async function POST(req: Request) {
     finalizedIgn,
     purchaserUuid: purchaser.purchaserUuid,
     purchaserDiscordId: purchaser.purchaserDiscordId,
+    checkoutReferenceId: referenceId,
+    basketIdent: txMeta.basketIdent,
+    transactionId: txMeta.transactionId,
   });
 
   return NextResponse.json({ ok: true, id: row.id, traceId });
