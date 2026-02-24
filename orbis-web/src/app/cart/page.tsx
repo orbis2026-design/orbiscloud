@@ -1,4 +1,3 @@
-import { auth } from "@/auth";
 import { cookies } from "next/headers";
 import { readCart } from "@/lib/cart";
 import { getProductByKey } from "@/lib/store";
@@ -8,6 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { formatOrbs } from "@/lib/orbs";
 import { clearCartAction } from "@/app/cart/actions";
+import { ClearCartOnSuccess } from "@/components/clear-cart-on-success";
 import { createTebexCheckoutAction } from "@/app/store/actions";
 import { SmartLink } from "@/components/smart-link";
 
@@ -21,7 +21,6 @@ export default async function CartPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const sp = await searchParams;
-  const session = await auth();
   const store = await getStoreSettings();
   const jar = await cookies();
   const checkoutState = asOne(sp.checkout).toLowerCase();
@@ -50,9 +49,11 @@ export default async function CartPage({
       ? ackMatchesReference
         ? "ack"
         : "pending"
-      : checkoutState
-        ? "failure"
-        : "none";
+      : checkoutState === "cancelled"
+        ? "cancelled"
+        : checkoutState
+          ? "failure"
+          : "none";
 
   const lines = await Promise.all(
     cart.map(async (it) => {
@@ -102,6 +103,14 @@ export default async function CartPage({
                     delivery is delayed, contact support with your reference.
                   </div>
                 </>
+              ) : checkoutPhase === "cancelled" ? (
+                <>
+                  <div className="font-semibold text-amber-300">Payment was cancelled</div>
+                  <div className="mt-1 text-white/70">
+                    Your payment was cancelled before completion. Your cart has been saved, so you
+                    can resume checkout at any time.
+                  </div>
+                </>
               ) : (
                 <>
                   <div className="font-semibold text-amber-300">
@@ -113,6 +122,9 @@ export default async function CartPage({
                   </div>
                 </>
               )}
+              {(checkoutPhase === "pending" || checkoutPhase === "ack") ? (
+                <ClearCartOnSuccess />
+              ) : null}
               <div className="mt-2 text-xs text-white/60">
                 Reference ID:{" "}
                 <span className="font-mono text-white/80">{referenceId || "pending"}</span>
@@ -156,50 +168,40 @@ export default async function CartPage({
             </div>
           </div>
 
-          {session?.user ? (
-            <form
-              action={createTebexCheckoutAction}
-              className="space-y-3 rounded-xl border border-white/10 bg-black/20 p-4"
-            >
-              <input type="hidden" name="linesJson" value={linesJson} />
-              <div>
-                <label className="mb-1 block text-xs uppercase tracking-wide text-white/50">
-                  Final receiver IGN
-                </label>
-                <input
-                  required
-                  name="receiverIgn"
-                  minLength={3}
-                  maxLength={16}
-                  pattern="[A-Za-z0-9_]{3,16}"
-                  className="w-full rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm text-white outline-none ring-0"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs uppercase tracking-wide text-white/50">
-                  Gift IGN (optional)
-                </label>
-                <input
-                  name="giftIgn"
-                  minLength={3}
-                  maxLength={16}
-                  pattern="[A-Za-z0-9_]{3,16}"
-                  className="w-full rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm text-white outline-none ring-0"
-                />
-              </div>
-              <Button type="submit" disabled={lines.length === 0}>
-                Tebex Checkout
-              </Button>
-            </form>
-          ) : (
-            <div className="text-sm text-white/60">
-              Please{" "}
-              <SmartLink href="/login" className="underline decoration-white/20">
-                sign in
-              </SmartLink>{" "}
-              to checkout.
+          <form
+            action={createTebexCheckoutAction}
+            className="space-y-3 rounded-xl border border-white/10 bg-black/20 p-4"
+          >
+            <input type="hidden" name="linesJson" value={linesJson} />
+            <div>
+              <label className="mb-1 block text-xs uppercase tracking-wide text-white/50">
+                Final receiver IGN
+              </label>
+              <input
+                required
+                name="receiverIgn"
+                minLength={3}
+                maxLength={16}
+                pattern="[A-Za-z0-9_]{3,16}"
+                className="w-full rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm text-white outline-none ring-0"
+              />
             </div>
-          )}
+            <div>
+              <label className="mb-1 block text-xs uppercase tracking-wide text-white/50">
+                Gift IGN (optional)
+              </label>
+              <input
+                name="giftIgn"
+                minLength={3}
+                maxLength={16}
+                pattern="[A-Za-z0-9_]{3,16}"
+                className="w-full rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm text-white outline-none ring-0"
+              />
+            </div>
+            <Button type="submit" disabled={lines.length === 0}>
+              Tebex Checkout
+            </Button>
+          </form>
 
           <div className="flex flex-wrap gap-2">
             <form action={clearCartAction}>
@@ -210,8 +212,7 @@ export default async function CartPage({
           </div>
 
           <div className="text-xs text-white/45">
-            Checkout uses linked account identity, verified webhook processing, and audited
-            transaction records.
+            Checkout uses receiver IGN identity, verified webhook processing, and audited transaction records.
           </div>
         </CardContent>
       </Card>

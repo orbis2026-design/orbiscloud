@@ -16,8 +16,6 @@ export const checkoutRequestSchema = z.object({
     .optional()
     .or(z.literal(""))
     .transform((v) => (typeof v === "string" && v.trim() ? v.trim() : undefined)),
-  purchaserUuid: z.string().uuid(),
-  purchaserDiscordId: z.string().trim().min(1),
   checkoutReferenceId: z.string().trim().min(8),
 });
 
@@ -62,8 +60,6 @@ export async function createTebexCheckoutSession(
 
   const custom = {
     checkout_reference_id: parsed.checkoutReferenceId,
-    purchaser_uuid: parsed.purchaserUuid,
-    purchaser_discord_id: parsed.purchaserDiscordId,
     finalized_receiver_ign: parsed.receiverIgn,
     ...(parsed.giftIgn ? { gift_note: parsed.giftIgn } : {}),
   };

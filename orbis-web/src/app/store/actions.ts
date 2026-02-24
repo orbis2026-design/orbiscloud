@@ -7,7 +7,6 @@ import { randomUUID } from "node:crypto";
 import { addToCart } from "@/lib/cart";
 import { prisma } from "@/lib/db";
 import { auth } from "@/auth";
-import { fetchLinkedAccounts } from "@/lib/orbis-cloud";
 import { createTebexCheckoutSession } from "@/lib/tebex/checkout";
 
 const schema = z.object({
@@ -42,11 +41,6 @@ const checkoutFormSchema = z.object({
 });
 
 export async function createTebexCheckoutAction(formData: FormData) {
-  const session = await auth();
-  if (!session?.accessToken || !session.discordId) {
-    throw new Error("Discord sign-in is required to checkout");
-  }
-
   const parsed = checkoutFormSchema.safeParse({
     linesJson: String(formData.get("linesJson") ?? ""),
     receiverIgn: String(formData.get("receiverIgn") ?? ""),
@@ -64,16 +58,6 @@ export async function createTebexCheckoutAction(formData: FormData) {
     throw new Error("Invalid checkout lines");
   }
 
-  const linked = await fetchLinkedAccounts({
-    discordAccessToken: session.accessToken,
-    expectedDiscordId: session.discordId,
-  });
-
-  if (linked.length === 0) {
-    throw new Error("Checkout requires at least one linked Minecraft account");
-  }
-
-  const purchaser = linked[0];
   const checkoutReferenceId = randomUUID();
 
   const precreateEvent = await prisma.siteEvent.create({
@@ -84,8 +68,6 @@ export async function createTebexCheckoutAction(formData: FormData) {
         productKeys: lines.map((line) => line.key),
         finalizedReceiverIgn: parsed.data.receiverIgn,
         giftNote: parsed.data.giftIgn ?? null,
-        purchaserDiscordId: session.discordId,
-        purchaserUuid: purchaser.uuid,
       },
     },
     select: { id: true },
@@ -95,8 +77,6 @@ export async function createTebexCheckoutAction(formData: FormData) {
     lines,
     receiverIgn: parsed.data.receiverIgn,
     giftIgn: parsed.data.giftIgn,
-    purchaserUuid: purchaser.uuid,
-    purchaserDiscordId: session.discordId,
     checkoutReferenceId,
   });
 
@@ -107,8 +87,6 @@ export async function createTebexCheckoutAction(formData: FormData) {
         checkoutReferenceId,
         basketIdent: checkout.basketIdent,
         precreateEventId: precreateEvent.id,
-        purchaserDiscordId: session.discordId,
-        purchaserUuid: purchaser.uuid,
       },
     },
   });
