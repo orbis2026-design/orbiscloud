@@ -111,6 +111,7 @@ pnpm start
 ```
 
 > Runbook requirement: always execute `pnpm prisma:deploy` before each app rollout so `MfaMethod` and `PrivilegeSession` exist before traffic is shifted.
+> Enforcement: `orbis-web/package.json` now defines `prestart=pnpm prisma:deploy`, making migration deploy a hard gate for every `pnpm start` rollout.
 
 ### orbis-web production auth prerequisites
 - DNS hostname is delegated from Spaceship and resolves publicly.
