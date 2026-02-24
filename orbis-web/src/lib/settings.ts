@@ -73,7 +73,7 @@ export async function ensureSiteSettingsRow() {
   try {
     const row = await prisma.siteSettings.findUnique({ where: { id: 1 } });
     if (row) return row;
-    return await prisma.siteSettings.create({ data: { id: 1, theme: {}, store: {}, backgroundImageUrl: "", logoUrl: "" } });
+    return await prisma.siteSettings.create({ data: { id: 1, theme: {}, store: {} } });
   } catch (error) {
     if (isMissingDatabaseUrlError(error)) {
       return DEFAULT_SITE_SETTINGS;
@@ -86,7 +86,7 @@ export async function ensureSiteSettingsRow() {
     try {
       const row = await prisma.siteSettings.findUnique({ where: { id: 1 } });
       if (row) return row;
-      return await prisma.siteSettings.create({ data: { id: 1, theme: {}, store: {}, backgroundImageUrl: "", logoUrl: "" } });
+      return await prisma.siteSettings.create({ data: { id: 1, theme: {}, store: {} } });
     } catch (retryError) {
       if (isMissingDatabaseUrlError(retryError)) {
         return DEFAULT_SITE_SETTINGS;
@@ -119,15 +119,21 @@ export async function getThemeSettings(): Promise<ThemeSettings> {
 
 export async function getStoreSettings(): Promise<StoreSettings> {
   const s = await getSiteSettings();
+  const store = (s.store as any) ?? {};
+  const storeBackgroundImageUrl = String(store.backgroundImageUrl ?? "");
+  const storeLogoUrl = String(store.logoUrl ?? "");
+  const rowBackgroundImageUrl = String((s as any).backgroundImageUrl ?? "");
+  const rowLogoUrl = String((s as any).logoUrl ?? "");
+
   return {
-    currencyName: String((s.store as any).currencyName ?? "USD"),
-    currencySymbol: String((s.store as any).currencySymbol ?? "$"),
-    currencyCode: String((s.store as any).currencyCode ?? "USD"),
-    currencyOptions: Array.isArray((s.store as any).currencyOptions)
-      ? (s.store as any).currencyOptions
+    currencyName: String(store.currencyName ?? "USD"),
+    currencySymbol: String(store.currencySymbol ?? "$"),
+    currencyCode: String(store.currencyCode ?? "USD"),
+    currencyOptions: Array.isArray(store.currencyOptions)
+      ? store.currencyOptions
       : [{ code: "USD", symbol: "$", label: "USD" }],
-    featuredKeys: Array.isArray((s.store as any).featuredKeys) ? (s.store as any).featuredKeys : undefined,
-    backgroundImageUrl: String((s as any).backgroundImageUrl ?? ""),
-    logoUrl: String((s as any).logoUrl ?? ""),
+    featuredKeys: Array.isArray(store.featuredKeys) ? store.featuredKeys : undefined,
+    backgroundImageUrl: storeBackgroundImageUrl || rowBackgroundImageUrl,
+    logoUrl: storeLogoUrl || rowLogoUrl,
   };
 }

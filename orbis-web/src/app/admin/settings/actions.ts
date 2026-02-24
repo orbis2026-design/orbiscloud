@@ -24,7 +24,15 @@ export async function updateSettingsAction(input: z.infer<typeof jsonSchema>) {
   if (!parsed.success) throw new Error("Invalid settings input");
 
   const theme = parseJson(parsed.data.themeJson);
-  const store = parseJson(parsed.data.storeJson);
+  const store = parseJson(parsed.data.storeJson) as Record<string, unknown>;
+  const backgroundImageUrl = parsed.data.backgroundImageUrl ?? "";
+  const logoUrl = parsed.data.logoUrl ?? "";
+
+  const nextStore = {
+    ...store,
+    backgroundImageUrl,
+    logoUrl,
+  };
 
   await ensureSiteSettingsRow();
 
@@ -32,17 +40,13 @@ export async function updateSettingsAction(input: z.infer<typeof jsonSchema>) {
     where: { id: 1 },
     update: {
       theme,
-      store,
-      backgroundImageUrl: parsed.data.backgroundImageUrl ?? "",
-      logoUrl: parsed.data.logoUrl ?? "",
+      store: nextStore,
       updatedById: session.user!.id,
     },
     create: {
       id: 1,
       theme,
-      store,
-      backgroundImageUrl: parsed.data.backgroundImageUrl ?? "",
-      logoUrl: parsed.data.logoUrl ?? "",
+      store: nextStore,
       updatedById: session.user!.id,
     },
   });
