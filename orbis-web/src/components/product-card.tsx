@@ -63,13 +63,12 @@ export function ProductCard({
     >
       <CardContent className="flex h-full flex-col">
         <div className="mb-3 overflow-hidden rounded-xl border border-white/20 bg-black/35">
-          {product.imageUrl ? (
-            <img src={product.imageUrl} alt={product.title} className="h-36 w-full object-cover saturate-150" loading="lazy" />
-          ) : (
-            <div className="px-3 py-2 text-[11px] uppercase tracking-wide text-white/55">
-              Image / Icon / Banner / Logo / Product placeholder
-            </div>
-          )}
+          <img
+            src={product.imageUrl || "/ui/transition.svg"}
+            alt={product.title}
+            className="h-36 w-full object-cover saturate-150"
+            loading="lazy"
+          />
         </div>
         <div className="flex items-start justify-between gap-3">
           <div>

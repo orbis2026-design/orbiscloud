@@ -6,7 +6,6 @@ export type ThemeSettings = {
   brandName: string;
   fontSans: string;
   baseFontSize: string;
-  backgroundImageUrl?: string;
   backgroundOverlay?: string;
 };
 
@@ -16,12 +15,16 @@ export type StoreSettings = {
   currencyCode?: string;
   currencyOptions?: Array<{ code: string; symbol: string; label: string }>;
   featuredKeys?: string[];
+  backgroundImageUrl?: string;
+  logoUrl?: string;
 };
 
 const DEFAULT_SITE_SETTINGS = {
   id: 1,
   theme: {},
   store: {},
+  backgroundImageUrl: "",
+  logoUrl: "",
   updatedAt: new Date(),
   updatedById: null,
 };
@@ -31,10 +34,7 @@ function hasDatabaseUrl() {
 }
 
 function isMissingDatabaseUrlError(error: unknown) {
-  return (
-    error instanceof Error &&
-    error.message.includes("Environment variable not found: DATABASE_URL")
-  );
+  return error instanceof Error && error.message.includes("Environment variable not found: DATABASE_URL");
 }
 
 function isMissingSiteSettingsTable(error: unknown) {
@@ -51,14 +51,16 @@ async function ensureSiteSettingsTable() {
       "id" INTEGER NOT NULL PRIMARY KEY DEFAULT 1,
       "theme" JSONB NOT NULL DEFAULT '{}',
       "store" JSONB NOT NULL DEFAULT '{}',
+      "backgroundImageUrl" TEXT DEFAULT '',
+      "logoUrl" TEXT DEFAULT '',
       "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
       "updatedById" TEXT
     )
   `);
 
   await prisma.$executeRawUnsafe(`
-    INSERT INTO "site_settings" ("id", "theme", "store")
-    VALUES (1, '{}'::jsonb, '{}'::jsonb)
+    INSERT INTO "site_settings" ("id", "theme", "store", "backgroundImageUrl", "logoUrl")
+    VALUES (1, '{}'::jsonb, '{}'::jsonb, '', '')
     ON CONFLICT ("id") DO NOTHING
   `);
 }
@@ -71,7 +73,7 @@ export async function ensureSiteSettingsRow() {
   try {
     const row = await prisma.siteSettings.findUnique({ where: { id: 1 } });
     if (row) return row;
-    return await prisma.siteSettings.create({ data: { id: 1, theme: {}, store: {} } });
+    return await prisma.siteSettings.create({ data: { id: 1, theme: {}, store: {}, backgroundImageUrl: "", logoUrl: "" } });
   } catch (error) {
     if (isMissingDatabaseUrlError(error)) {
       return DEFAULT_SITE_SETTINGS;
@@ -84,7 +86,7 @@ export async function ensureSiteSettingsRow() {
     try {
       const row = await prisma.siteSettings.findUnique({ where: { id: 1 } });
       if (row) return row;
-      return await prisma.siteSettings.create({ data: { id: 1, theme: {}, store: {} } });
+      return await prisma.siteSettings.create({ data: { id: 1, theme: {}, store: {}, backgroundImageUrl: "", logoUrl: "" } });
     } catch (retryError) {
       if (isMissingDatabaseUrlError(retryError)) {
         return DEFAULT_SITE_SETTINGS;
@@ -111,7 +113,6 @@ export async function getThemeSettings(): Promise<ThemeSettings> {
     brandName: String((s.theme as any).brandName ?? "<gradient:#38bdf8:#60a5fa>Orbis</gradient>"),
     fontSans: String((s.theme as any).fontSans ?? "ui-sans-serif"),
     baseFontSize: String((s.theme as any).baseFontSize ?? "16px"),
-    backgroundImageUrl: String((s.theme as any).backgroundImageUrl ?? ""),
     backgroundOverlay: String((s.theme as any).backgroundOverlay ?? "rgba(2,6,23,0.72)"),
   };
 }
@@ -125,8 +126,8 @@ export async function getStoreSettings(): Promise<StoreSettings> {
     currencyOptions: Array.isArray((s.store as any).currencyOptions)
       ? (s.store as any).currencyOptions
       : [{ code: "USD", symbol: "$", label: "USD" }],
-    featuredKeys: Array.isArray((s.store as any).featuredKeys)
-      ? (s.store as any).featuredKeys
-      : undefined,
+    featuredKeys: Array.isArray((s.store as any).featuredKeys) ? (s.store as any).featuredKeys : undefined,
+    backgroundImageUrl: String((s as any).backgroundImageUrl ?? ""),
+    logoUrl: String((s as any).logoUrl ?? ""),
   };
 }

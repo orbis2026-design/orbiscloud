@@ -1,0 +1,3 @@
+ALTER TABLE "site_settings"
+  ADD COLUMN IF NOT EXISTS "backgroundImageUrl" TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS "logoUrl" TEXT DEFAULT '';
