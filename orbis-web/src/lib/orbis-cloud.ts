@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { z } from "zod";
+import { getControlPlaneContract } from "@/lib/control-plane-contract";
 
 const linkedResponseSchema = z.object({
   ok: z.boolean().optional(),
@@ -81,6 +82,7 @@ export async function orbisSignedFetch(pathAndQuery: string, init: {
   timeoutMs?: number;
   traceId?: string;
 }): Promise<unknown> {
+  getControlPlaneContract();
   const method = (init.method ?? "GET").toUpperCase() as "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   const bodyBytes = init.body === undefined ? Buffer.from("") : Buffer.from(JSON.stringify(init.body));
   const ts = Math.floor(Date.now() / 1000);

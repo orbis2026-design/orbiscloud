@@ -67,6 +67,25 @@ pnpm prisma:deploy
 
 If `privilegeSession` tables/columns are absent (or Prisma delegate/schema is missing), startup emits a structured warning event and owner/admin session evaluation fails closed by setting `ownerStepUpRequired=true`.
 
+
+## Control-plane auth contract (required scopes by hop)
+
+The control-plane must be configured as an explicit scope contract. Missing scopes are treated as configuration errors (fail closed).
+
+| Hop | Key ID env | Required scopes |
+|---|---|---|
+| `web -> cloud` | `ORBIS_STOREFRONT_KEY_ID` | `ORBIS_CLOUD_REQUIRED_SCOPES` (CSV), defaults to `storefront:linked:read,storefront:access:read` |
+| `web -> host-agent` (direct) | `ORBIS_CONTROL_KEY_ID` | `ORBIS_CONTROL_KEY_SCOPES_JSON` (`{"<host>":["control:service:<host>:<service>", ...]}`) |
+| `cloud -> host-agent` (proxied) | cloud service key ID (cloud runtime) | `ORBIS_CLOUD_TO_HOST_REQUIRED_SCOPES_JSON` (`{"<host>":["control:service:<host>:<service>", ...]}`) for contract visibility/diagnostics |
+
+Example:
+
+```dotenv
+ORBIS_CLOUD_REQUIRED_SCOPES=storefront:linked:read,storefront:access:read
+ORBIS_CONTROL_KEY_SCOPES_JSON={"hetzner":["control:service:hetzner:orbis-cloud.service","control:service:hetzner:orbis-web"]}
+ORBIS_CLOUD_TO_HOST_REQUIRED_SCOPES_JSON={"hetzner":["control:service:hetzner:orbis-cloud.service"]}
+```
+
 ## Owner access control environment variables
 
 Owner routes and owner-sensitive actions now use a single MFA-backed authorization model.

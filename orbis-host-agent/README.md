@@ -11,6 +11,20 @@ Minimal host daemon that exposes signed Orbis control endpoints for service oper
 All endpoints require Signature v2 headers and enforce per-service scope:
 `control:service:{host}:{service}`.
 
+
+## Control-plane scope contract
+
+Required scope format for all inbound callers (web direct or cloud proxied):
+
+- `control:service:{host}:{service}`
+
+Contract mapping:
+
+- `web -> host-agent` (direct): web key for `ORBIS_CONTROL_KEY_ID` must include per-host service scopes.
+- `cloud -> host-agent` (proxied): cloud key must include the same `control:service:{host}:{service}` scopes for target hosts.
+
+Host-agent now fails closed when keyring scopes are missing and returns actionable 403 errors with the required scope.
+
 ## Environment
 - `ORBIS_HOST_ID` host identifier used in scope checks (set this in env files).
 - `ORBIS_AGENT_HOST_ID` runtime variable currently read by `agent.py` (keep equal to `ORBIS_HOST_ID` for compatibility).
