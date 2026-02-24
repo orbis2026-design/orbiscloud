@@ -17,28 +17,28 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  const parsed = checkoutRequestSchema.safeParse({
-    ...((body as Record<string, unknown>) || {}),
-    discordId: session.discordId,
-  });
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || "Invalid payload" },
-      { status: 400 },
-    );
-  }
-
   const linked = await fetchLinkedAccounts({
     discordAccessToken: session.accessToken,
     expectedDiscordId: session.discordId,
   });
-  const receiver = linked.find(
-    (row) => row.ign.toLowerCase() === parsed.data.receiverIgn.toLowerCase(),
-  );
 
-  if (!receiver) {
+  if (linked.length === 0) {
     return NextResponse.json(
-      { error: "receiverIgn must be one of your linked accounts" },
+      { error: "Checkout requires at least one linked Minecraft account" },
+      { status: 400 },
+    );
+  }
+
+  const purchaser = linked[0];
+
+  const parsed = checkoutRequestSchema.safeParse({
+    ...((body as Record<string, unknown>) || {}),
+    purchaserUuid: purchaser.uuid,
+    purchaserDiscordId: session.discordId,
+  });
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message || "Invalid payload" },
       { status: 400 },
     );
   }
@@ -48,10 +48,10 @@ export async function POST(req: Request) {
       type: "tebex.checkout.precreate",
       metadata: {
         productKeys: parsed.data.lines.map((line) => line.key),
-        receiverIgn: parsed.data.receiverIgn,
-        giftIgn: parsed.data.giftIgn ?? null,
-        discordId: session.discordId,
-        uuid: receiver.uuid,
+        finalizedReceiverIgn: parsed.data.receiverIgn,
+        giftNote: parsed.data.giftIgn ?? null,
+        purchaserDiscordId: session.discordId,
+        purchaserUuid: purchaser.uuid,
       },
     },
   });
@@ -60,8 +60,8 @@ export async function POST(req: Request) {
     lines: parsed.data.lines,
     receiverIgn: parsed.data.receiverIgn,
     giftIgn: parsed.data.giftIgn,
-    uuid: receiver.uuid,
-    discordId: session.discordId,
+    purchaserUuid: purchaser.uuid,
+    purchaserDiscordId: session.discordId,
   });
 
   return NextResponse.json({

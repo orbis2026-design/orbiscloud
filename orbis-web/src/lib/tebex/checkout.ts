@@ -16,8 +16,8 @@ export const checkoutRequestSchema = z.object({
     .optional()
     .or(z.literal(""))
     .transform((v) => (typeof v === "string" && v.trim() ? v.trim() : undefined)),
-  uuid: z.string().uuid(),
-  discordId: z.string().trim().min(1),
+  purchaserUuid: z.string().uuid(),
+  purchaserDiscordId: z.string().trim().min(1),
 });
 
 export type CheckoutRequest = z.infer<typeof checkoutRequestSchema>;
@@ -60,11 +60,10 @@ export async function createTebexCheckoutSession(
   const cancelUrl = `${siteUrl()}/cart?checkout=cancelled`;
 
   const custom = {
-    receiver_ign: parsed.receiverIgn,
+    purchaser_uuid: parsed.purchaserUuid,
+    purchaser_discord_id: parsed.purchaserDiscordId,
     finalized_receiver_ign: parsed.receiverIgn,
-    gift_ign: parsed.giftIgn ?? null,
-    discord_id: parsed.discordId,
-    uuid: parsed.uuid,
+    ...(parsed.giftIgn ? { gift_note: parsed.giftIgn } : {}),
   };
 
   const basket = await tebexFetch(`/api/accounts/${token}/baskets`, {
