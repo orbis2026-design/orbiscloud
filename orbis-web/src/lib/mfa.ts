@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { prisma } from "@/lib/db";
+import { isMissingSchemaPrismaError } from "@/lib/prisma-guards";
 
 const TOTP_STEP_SECONDS = 30;
 const TOTP_DIGITS = 6;
@@ -126,15 +127,26 @@ export async function hasActivePrivilegeSession(args: {
   const privilegeSession = (prisma as any)?.privilegeSession;
   if (!privilegeSession?.findFirst) return null;
 
-  const row = await privilegeSession.findFirst({
-    where: {
-      userId: args.userId,
-      scope: args.scope,
-      expiresAt: { gt: now },
-      ...(args.boundIpHash ? { boundIpHash: args.boundIpHash } : {}),
-      ...(args.boundUserAgentHash ? { boundUserAgentHash: args.boundUserAgentHash } : {}),
-    },
-    orderBy: { issuedAt: "desc" },
-  });
-  return row;
+  try {
+    const row = await privilegeSession.findFirst({
+      where: {
+        userId: args.userId,
+        scope: args.scope,
+        expiresAt: { gt: now },
+        ...(args.boundIpHash ? { boundIpHash: args.boundIpHash } : {}),
+        ...(args.boundUserAgentHash ? { boundUserAgentHash: args.boundUserAgentHash } : {}),
+      },
+      orderBy: { issuedAt: "desc" },
+    });
+    return row;
+  } catch (error) {
+    if (isMissingSchemaPrismaError(error)) {
+      console.warn({
+        event: "owner_mfa_schema_unavailable",
+        code: (error as { code?: string }).code ?? null,
+      });
+      return null;
+    }
+    throw error;
+  }
 }
