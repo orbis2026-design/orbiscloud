@@ -106,6 +106,8 @@ pnpm dev
 cd orbis-web
 pnpm install --frozen-lockfile
 pnpm prisma:deploy
+# optional recovery for drifted databases (missing table/column)
+pnpm db:repair
 pnpm build
 pnpm start
 ```

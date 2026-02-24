@@ -1,9 +1,17 @@
 import type { ReactNode } from "react";
+import { redirect } from "next/navigation";
 import { SmartLink } from "@/components/smart-link";
 import { requireOwnerAccess } from "@/lib/session";
 
 export default async function OwnerLayout({ children }: { children: ReactNode }) {
-  await requireOwnerAccess();
+  try {
+    await requireOwnerAccess();
+  } catch (error) {
+    if (error instanceof Error && error.message === "Owner step-up required") {
+      redirect("/owner/verify?next=/owner");
+    }
+    throw error;
+  }
 
   return (
     <div className="space-y-6">

@@ -100,6 +100,9 @@ Migration prerequisite check (required before app startup):
 ```bash
 # verify and apply production migrations before boot
 pnpm prisma:deploy
+
+# if database drift is detected (missing tables/columns), run repair
+pnpm db:repair
 ```
 
 Then build/start:
@@ -122,3 +125,8 @@ If required MFA privilege-session tables/columns are missing, startup logs a str
 - `ExecStart=/usr/bin/pnpm --dir /opt/orbis/orbis-web start`
 
 Make sure `.env` or secret injection contains `DATABASE_URL`; production build and runtime routes require DB connectivity.
+
+
+## Owner MFA entry point
+
+If `/owner` reports `Owner step-up required`, complete MFA at `/owner/verify` and then continue to the owner panel.
