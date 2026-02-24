@@ -5,19 +5,27 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { createPageAction } from "@/app/studio/pages/actions";
 
+const kindOptions = [
+  { value: "STORE_HOME", label: "store_home" },
+  { value: "STORE_CATEGORY", label: "store_category" },
+  { value: "STORE_PACKAGE", label: "store_package" },
+  { value: "POLICY", label: "policy" },
+  { value: "SUPPORT", label: "support" },
+] as const;
+
 export default async function StudioPages() {
   const pages = await prisma.page.findMany({
     orderBy: { updatedAt: "desc" },
     take: 50,
-    select: { id: true, slug: true, title: true, status: true, updatedAt: true },
+    select: { id: true, slug: true, title: true, status: true, kind: true, updatedAt: true },
   });
 
   async function createAction(formData: FormData) {
     "use server";
     const slug = String(formData.get("slug") ?? "");
     const title = String(formData.get("title") ?? "");
-    const id = await createPageAction({ slug, title });
-    // redirect to editor
+    const kind = String(formData.get("kind") ?? "STORE_HOME") as any;
+    const id = await createPageAction({ slug, title, kind });
     const { redirect } = await import("next/navigation");
     redirect(`/studio/pages/${id}`);
   }
@@ -26,27 +34,30 @@ export default async function StudioPages() {
     <div className="space-y-6">
       <div className="flex items-end justify-between">
         <div>
-          <div className="text-2xl font-semibold">Pages</div>
-          <div className="mt-1 text-sm text-white/60">Drafts, publishing, and revisions.</div>
+          <div className="text-2xl font-semibold">Store pages/panels</div>
+          <div className="mt-1 text-sm text-white/60">Unpublished changes, publishing, and revisions.</div>
         </div>
       </div>
 
       <Card>
         <CardContent>
-          <form action={createAction} className="grid gap-3 md:grid-cols-3">
+          <form action={createAction} className="grid gap-3 md:grid-cols-4">
             <div className="space-y-1">
               <div className="text-xs text-white/60">Slug</div>
-              <Input name="slug" placeholder="home" required />
-              <div className="text-[11px] text-white/40">lowercase letters, numbers, hyphens</div>
+              <Input name="slug" placeholder="store-home" required />
             </div>
-            <div className="space-y-1 md:col-span-2">
+            <div className="space-y-1">
               <div className="text-xs text-white/60">Title</div>
-              <Input name="title" placeholder="Home" required />
+              <Input name="title" placeholder="Store Home" required />
             </div>
-            <div className="md:col-span-3">
-              <Button type="submit" variant="subtle">
-                Create page
-              </Button>
+            <div className="space-y-1">
+              <div className="text-xs text-white/60">Content model</div>
+              <select name="kind" defaultValue="STORE_HOME" className="h-10 w-full rounded-xl border border-white/10 bg-white/5 px-3 text-sm text-white">
+                {kindOptions.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
+              </select>
+            </div>
+            <div className="md:self-end">
+              <Button type="submit" variant="subtle">Create store page/panel</Button>
             </div>
           </form>
         </CardContent>
@@ -59,13 +70,11 @@ export default async function StudioPages() {
               <CardContent className="flex items-center justify-between gap-4">
                 <div>
                   <div className="text-sm font-semibold">{p.title}</div>
-                  <div className="mt-0.5 text-xs text-white/50 font-mono">/{p.slug}</div>
+                  <div className="mt-0.5 text-xs text-white/50 font-mono">/{p.slug} · {p.kind}</div>
                 </div>
                 <div className="text-right">
-                  <div className="text-xs text-white/60">{p.status}</div>
-                  <div className="mt-0.5 text-[11px] text-white/40">
-                    Updated {new Date(p.updatedAt).toLocaleString()}
-                  </div>
+                  <div className="text-xs text-white/60">{p.status === "DRAFT" ? "UNPUBLISHED_CHANGES" : p.status}</div>
+                  <div className="mt-0.5 text-[11px] text-white/40">Updated {new Date(p.updatedAt).toLocaleString()}</div>
                 </div>
               </CardContent>
             </Card>

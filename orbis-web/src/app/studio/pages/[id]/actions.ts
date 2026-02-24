@@ -9,10 +9,13 @@ import { revalidateTag } from "next/cache";
 import { getSiteSettings } from "@/lib/settings";
 import { getComplianceConfigFromStoreSettings, scanCompliance } from "@/lib/compliance";
 
+const pageKinds = ["STORE_HOME", "STORE_CATEGORY", "STORE_PACKAGE", "POLICY", "SUPPORT"] as const;
+
 const saveSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1).max(120),
   slug: z.string().min(2).max(64).regex(/^[a-z0-9-]+$/),
+  kind: z.enum(pageKinds),
   blocksJson: z.string().min(2),
   complianceAck: z.boolean().optional(),
 });
@@ -65,7 +68,7 @@ export async function saveDraftAction(input: z.infer<typeof saveSchema>) {
     action: "studio.page.save_draft",
     targetType: "page",
     targetId: page.id,
-    metadata: { slug: page.slug },
+    metadata: { slug: page.slug, kind: page.kind },
   });
 }
 
@@ -116,7 +119,7 @@ export async function publishAction(input: z.infer<typeof saveSchema>) {
     action: "studio.page.publish",
     targetType: "page",
     targetId: page.id,
-    metadata: { slug: page.slug },
+    metadata: { slug: page.slug, kind: page.kind },
   });
 }
 

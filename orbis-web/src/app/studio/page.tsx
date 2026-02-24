@@ -12,17 +12,17 @@ export default async function StudioHome() {
     <div className="space-y-6">
       <div>
         <div className="text-2xl font-semibold">Studio</div>
-        <div className="mt-1 text-sm text-white/60">Edit storefront pages directly: home, store, battle pass, legal, support.</div>
+        <div className="mt-1 text-sm text-white/60">Edit store pages/panels directly: store home/category/package, policy, support.</div>
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <Card>
           <CardContent>
-            <div className="text-sm text-white/60">Pages</div>
+            <div className="text-sm text-white/60">Store pages/panels</div>
             <div className="mt-1 text-2xl font-semibold">{pages}</div>
             <div className="mt-3">
               <SmartLink href="/studio/pages" className="text-sm underline decoration-white/20">
-                Manage pages
+                Manage store pages/panels
               </SmartLink>
             </div>
           </CardContent>

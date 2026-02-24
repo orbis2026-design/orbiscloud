@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent } from "@/components/ui/card";
 import { CodeEditor } from "@/components/code-editor";
+import { ProductPanelManager } from "@/components/product-panel-manager";
 
 const blockTypeOptions: Array<Block["type"]> = [
   "Hero",
@@ -21,6 +22,12 @@ const blockTypeOptions: Array<Block["type"]> = [
   "Notice",
   "Embed",
   "Spacer",
+  "FeaturedPackages",
+  "CategoryGrid",
+  "PackageHero",
+  "TrustBar",
+  "PromoBanner",
+  "StoreFAQ",
 ];
 
 function defaultBlock(type: Block["type"]): Block {
@@ -47,6 +54,18 @@ function defaultBlock(type: Block["type"]): Block {
       return { type, title: "Embed", url: "https://example.com" };
     case "Spacer":
       return { type, size: 16 };
+    case "FeaturedPackages":
+      return { type, title: "Featured packages", panels: [] };
+    case "CategoryGrid":
+      return { type, title: "Shop categories", items: [{ title: "Ranks", href: "/store/category/ranks" }] };
+    case "PackageHero":
+      return { type, packageKey: "", headline: "Package spotlight", badges: [] };
+    case "TrustBar":
+      return { type, items: [{ label: "Secure checkout", value: "SSL" }] };
+    case "PromoBanner":
+      return { type, text: "Limited-time offer", ctaLabel: "Shop now", ctaHref: "/store" };
+    case "StoreFAQ":
+      return { type, title: "Frequently asked questions", items: [{ q: "How fast is delivery?", a: "Usually instant." }] };
   }
 }
 
@@ -83,11 +102,13 @@ export function BlockBuilderEditor({
   initialJson,
   onPreviewChange,
   mediaAssets = [],
+  tebexPackages = [],
 }: {
   name: string;
   initialJson: string;
   onPreviewChange?: (next: { blocks: Block[]; error: string | null }) => void;
   mediaAssets?: Array<{ id: string; url: string; alt: string; assetType: string }>;
+  tebexPackages?: Array<{ key: string; title: string }>;
 }) {
   const initial = useMemo(() => parseJson(initialJson), [initialJson]);
   const [blocks, setBlocks] = useState<Block[]>(initial.blocks);
@@ -363,6 +384,73 @@ export function BlockBuilderEditor({
                         }
                       }}
                     />
+                  ) : null}
+
+
+                  {block.type === "FeaturedPackages" ? (
+                    <div className="space-y-2">
+                      <Input value={block.title} onChange={(e) => update(setBlockAt(blocks, idx, { ...block, title: e.target.value }))} placeholder="Section title" />
+                      <ProductPanelManager tebexPackages={tebexPackages} value={block.panels} onChange={(panels) => update(setBlockAt(blocks, idx, { ...block, panels }))} />
+                    </div>
+                  ) : null}
+
+                  {block.type === "CategoryGrid" ? (
+                    <div className="space-y-2">
+                      <Input value={block.title} onChange={(e) => update(setBlockAt(blocks, idx, { ...block, title: e.target.value }))} placeholder="Section title" />
+                      <Textarea value={JSON.stringify(block.items, null, 2)} onChange={(e) => {
+                        try {
+                          const items = JSON.parse(e.target.value) as Array<{ title: string; href: string; imageUrl?: string }>;
+                          update(setBlockAt(blocks, idx, { ...block, items }));
+                        } catch {
+                          setNestedError("Category grid items must be valid JSON array");
+                        }
+                      }} />
+                    </div>
+                  ) : null}
+
+                  {block.type === "PackageHero" ? (
+                    <div className="grid gap-2 md:grid-cols-2">
+                      <select className="h-10 rounded-xl border border-white/10 bg-white/5 px-3 text-sm text-white" value={block.packageKey} onChange={(e) => update(setBlockAt(blocks, idx, { ...block, packageKey: e.target.value }))}>
+                        <option value="">Choose package key…</option>
+                        {tebexPackages.map((pkg) => <option key={pkg.key} value={pkg.key}>{pkg.title} ({pkg.key})</option>)}
+                      </select>
+                      <Input value={block.headline ?? ""} placeholder="Headline" onChange={(e) => update(setBlockAt(blocks, idx, { ...block, headline: e.target.value || undefined }))} />
+                      <Input value={block.imageUrl ?? ""} placeholder="Image URL" onChange={(e) => update(setBlockAt(blocks, idx, { ...block, imageUrl: e.target.value || undefined }))} />
+                      <Input value={block.badges.join(", ")} placeholder="badges comma-separated" onChange={(e) => update(setBlockAt(blocks, idx, { ...block, badges: splitLines(e.target.value.replace(/,/g, "\n")) }))} />
+                    </div>
+                  ) : null}
+
+                  {block.type === "TrustBar" ? (
+                    <Textarea value={JSON.stringify(block.items, null, 2)} onChange={(e) => {
+                      try {
+                        const items = JSON.parse(e.target.value) as Array<{ label: string; value: string }>;
+                        update(setBlockAt(blocks, idx, { ...block, items }));
+                      } catch {
+                        setNestedError("Trust bar items must be valid JSON array");
+                      }
+                    }} />
+                  ) : null}
+
+                  {block.type === "PromoBanner" ? (
+                    <div className="grid gap-2 md:grid-cols-2">
+                      <Input value={block.text} onChange={(e) => update(setBlockAt(blocks, idx, { ...block, text: e.target.value }))} />
+                      <Input value={block.ctaLabel ?? ""} placeholder="CTA label" onChange={(e) => update(setBlockAt(blocks, idx, { ...block, ctaLabel: e.target.value || undefined }))} />
+                      <Input value={block.ctaHref ?? ""} placeholder="CTA href" onChange={(e) => update(setBlockAt(blocks, idx, { ...block, ctaHref: e.target.value || undefined }))} className="md:col-span-2" />
+                    </div>
+                  ) : null}
+
+                  {block.type === "StoreFAQ" ? (
+                    <div className="space-y-2">
+                      <Input value={block.title} onChange={(e) => update(setBlockAt(blocks, idx, { ...block, title: e.target.value }))} />
+                      <Textarea value={JSON.stringify(block.items, null, 2)} onChange={(e) => {
+                        try {
+                          const items = JSON.parse(e.target.value) as Array<{ q: string; a: string }>;
+                          update(setBlockAt(blocks, idx, { ...block, items }));
+                        } catch {
+                          setNestedError("Store FAQ items must be valid JSON array");
+                        }
+                      }} />
+                    </div>
                   ) : null}
                 </CardContent>
               </Card>
