@@ -24,23 +24,6 @@ function deriveEventType(payload: any): string {
   return String(payload?.type || payload?.event_type || payload?.event || "unknown");
 }
 
-function purchaserIdentity(payload: any): {
-  purchaserUuid: string | null;
-  purchaserDiscordId: string | null;
-} {
-  const custom =
-    payload?.subject?.custom ??
-    payload?.subject?.custom_fields ??
-    payload?.custom ??
-    payload?.custom_fields ??
-    {};
-
-  const purchaserUuid = String(custom?.purchaser_uuid || "").trim() || null;
-  const purchaserDiscordId = String(custom?.purchaser_discord_id || "").trim() || null;
-
-  return { purchaserUuid, purchaserDiscordId };
-}
-
 function finalizedReceiverIgn(payload: any): string | null {
   const custom =
     payload?.subject?.custom ??
@@ -123,13 +106,10 @@ export async function POST(req: Request) {
   const finalizedIgn = finalizedReceiverIgn(payload);
   const referenceId = checkoutReferenceId(payload);
   const txMeta = transactionMetadata(payload);
-  const purchaser = purchaserIdentity(payload);
   if (!finalizedIgn) {
     await logWebhookEvent("tebex.webhook.rejected", {
       traceId,
       reason: "missing_finalized_receiver_ign",
-      purchaserUuid: purchaser.purchaserUuid,
-      purchaserDiscordId: purchaser.purchaserDiscordId,
       checkoutReferenceId: referenceId,
       basketIdent: txMeta.basketIdent,
       transactionId: txMeta.transactionId,
@@ -140,6 +120,21 @@ export async function POST(req: Request) {
   const idempotencyKey = deriveIdempotencyKey(payload, rawBody);
   const eventType = deriveEventType(payload);
 
+  if (eventType === "payment.completed" && !referenceId) {
+    await logWebhookEvent("tebex.webhook.rejected", {
+      traceId,
+      reason: "missing_checkout_reference_id",
+      eventType,
+      finalizedIgn,
+      basketIdent: txMeta.basketIdent,
+      transactionId: txMeta.transactionId,
+    });
+    return NextResponse.json(
+      { error: "Missing checkout_reference_id for payment.completed", traceId },
+      { status: 400 },
+    );
+  }
+
   const existing = await prisma.tebexEvent.findUnique({ where: { idempotencyKey } });
   if (existing) {
     await logWebhookEvent("tebex.webhook.accepted", {
@@ -149,8 +144,6 @@ export async function POST(req: Request) {
       idempotencyKey,
       eventId: existing.id,
       finalizedIgn,
-      purchaserUuid: purchaser.purchaserUuid,
-      purchaserDiscordId: purchaser.purchaserDiscordId,
       checkoutReferenceId: referenceId,
       basketIdent: txMeta.basketIdent,
       transactionId: txMeta.transactionId,
@@ -178,18 +171,18 @@ export async function POST(req: Request) {
     },
   });
 
-  await logWebhookEvent("tebex.fulfillment.acknowledged", {
-    traceId,
-    eventId: row.id,
-    idempotencyKey,
-    eventType,
-    finalizedIgn,
-    purchaserUuid: purchaser.purchaserUuid,
-    purchaserDiscordId: purchaser.purchaserDiscordId,
-    checkoutReferenceId: referenceId,
-    basketIdent: txMeta.basketIdent,
-    transactionId: txMeta.transactionId,
-  });
+  if (eventType === "payment.completed") {
+    await logWebhookEvent("tebex.fulfillment.acknowledged", {
+      traceId,
+      eventId: row.id,
+      idempotencyKey,
+      eventType,
+      finalizedIgn,
+      checkoutReferenceId: referenceId,
+      basketIdent: txMeta.basketIdent,
+      transactionId: txMeta.transactionId,
+    });
+  }
 
   await logWebhookEvent("tebex.webhook.accepted", {
     traceId,
@@ -198,8 +191,6 @@ export async function POST(req: Request) {
     idempotencyKey,
     eventId: row.id,
     finalizedIgn,
-    purchaserUuid: purchaser.purchaserUuid,
-    purchaserDiscordId: purchaser.purchaserDiscordId,
     checkoutReferenceId: referenceId,
     basketIdent: txMeta.basketIdent,
     transactionId: txMeta.transactionId,
