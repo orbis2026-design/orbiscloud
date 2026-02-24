@@ -1,12 +1,16 @@
 import { Card, CardContent } from "@/components/ui/card";
 import { fetchConfigState } from "@/lib/orbis-cloud";
+import { getControlOperabilitySnapshot } from "@/lib/control-secrets";
 
 export default async function AdminControlConfigPage() {
   let items: Awaited<ReturnType<typeof fetchConfigState>> = [];
   let error = "";
 
+  let snapshot: ReturnType<typeof getControlOperabilitySnapshot> | null = null;
+
   try {
     items = await fetchConfigState();
+    snapshot = getControlOperabilitySnapshot();
   } catch (e) {
     error = e instanceof Error ? e.message : "Failed to load config state";
   }
@@ -25,6 +29,46 @@ export default async function AdminControlConfigPage() {
           <CardContent className="text-sm text-rose-300">{error}</CardContent>
         </Card>
       ) : null}
+
+
+      <Card>
+        <CardContent className="space-y-3">
+          <div className="text-sm font-semibold">Owner/Admin key operability</div>
+          {snapshot ? (
+            <div className="space-y-2 text-xs text-white/75">
+              <div>
+                Secret source: <span className="font-mono">{snapshot.secretSource.provider}</span> via{' '}
+                <span className="font-mono">{snapshot.secretSource.injectedBy}</span>
+              </div>
+              <div>
+                Web → host active key: <span className="font-mono">{snapshot.control.activeKeyId}</span> · accepted:{' '}
+                <span className="font-mono">{snapshot.control.acceptedKeyIds.join(", ")}</span> · rotated:{' '}
+                <span className="font-mono">{snapshot.control.lastRotatedAt || "unknown"}</span>
+              </div>
+              <div>
+                Web → cloud active key: <span className="font-mono">{snapshot.cloud.activeKeyId}</span> · accepted:{' '}
+                <span className="font-mono">{snapshot.cloud.acceptedKeyIds.join(", ")}</span> · rotated:{' '}
+                <span className="font-mono">{snapshot.cloud.lastRotatedAt || "unknown"}</span>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-black/20 p-3">
+                <div className="mb-2 text-[11px] uppercase tracking-wide text-white/50">Scope coverage by host</div>
+                <div className="space-y-1">
+                  {Object.entries(snapshot.scopeCoverageByHost).map(([host, data]) => (
+                    <div key={host} className="flex items-center justify-between">
+                      <span className="font-mono">{host}</span>
+                      <span className={data.covered ? "text-emerald-300" : "text-rose-300"}>
+                        {data.covered ? "covered" : "missing"} · scopes={data.configuredScopeCount}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="text-sm text-white/60">Operability snapshot unavailable.</div>
+          )}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardContent className="space-y-2">

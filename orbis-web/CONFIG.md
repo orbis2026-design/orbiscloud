@@ -113,3 +113,39 @@ Deprecated/removed for owner step-up:
 - `OWNER_STEP_UP_CODE`
 - `ORBIS_OWNER_STEP_UP_CODE`
 - `ORBIS_OWNER_STEP_UP_SECRET`
+
+
+## Secret source of truth + injection
+
+Use managed secret backends as canonical source (`ORBIS_SECRET_PROVIDER=vault|ssm|kms-env`) and inject at runtime.
+
+Recommended env model:
+
+- `ORBIS_SECRET_PROVIDER` — `vault`, `ssm`, `kms-env`, or `env`.
+- `ORBIS_SECRET_INJECTOR` — runtime injector identity (for example `vault-agent`, `ssm-sidecar`).
+- `ORBIS_CONTROL_KEYRING_JSON` — JSON payload with `{ "activeKeyId": "...", "lastRotatedAt": "...", "keys": {"kid1":"secret","kid2":"secret"} }`.
+- `ORBIS_STOREFRONT_KEYRING_JSON` — same model for web→cloud signing.
+
+Fallback compatibility remains supported with `ORBIS_CONTROL_KEY_ID`/`ORBIS_CONTROL_SECRET` and `ORBIS_STOREFRONT_KEY_ID`/`ORBIS_STOREFRONT_SECRET`.
+
+## Control break-glass controls
+
+Destructive control actions (`restart`, `stop`, `disable`) require all of:
+
+- `ORBIS_CONTROL_STEP_UP_TOKEN`
+- `ORBIS_CONTROL_CONFIRM_TOKEN`
+- `ORBIS_CONTROL_BREAK_GLASS_TOKEN`
+- `x-orbis-step-up-at` and `x-orbis-break-glass-expires-at` within configured TTL windows.
+
+TTL env knobs:
+
+- `ORBIS_CONTROL_STEP_UP_MAX_AGE_SECONDS` (default `300`)
+- `ORBIS_CONTROL_BREAK_GLASS_TTL_SECONDS` (default `120`)
+
+## Rotation playbook (dual-key acceptance)
+
+1. Add new key into host-agent keyring while keeping old key present.
+2. Publish web keyring with new key as `activeKeyId`; keep old key in accepted set.
+3. Roll out web first, verify successful signed calls + audit trail.
+4. Remove old key from host-agent and web keyrings (revocation).
+5. Record `lastRotatedAt` in keyring payload and validate panel coverage by host.

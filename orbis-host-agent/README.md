@@ -146,3 +146,14 @@ ORBIS_AGENT_MODE=hetzner
 ```
 
 Use a reverse proxy/firewall policy so host-agent is only reachable by trusted Orbis control callers.
+
+
+## Key rotation and dual-key acceptance
+
+`ORBIS_KEYRING_JSON` can contain multiple key IDs simultaneously. This is the supported rotation model:
+
+1. Stage new key alongside old key in keyring JSON (dual acceptance window).
+2. Flip web active key to the new `keyId` and validate requests.
+3. Revoke old key by removing it from keyring JSON after rollout.
+
+This enables no-downtime key rotation and explicit revocation.
