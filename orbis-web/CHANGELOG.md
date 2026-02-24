@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Hardened owner MFA lookup behavior: missing Prisma schema/table/column errors around `privilegeSession.findFirst` now return no active privilege with structured warnings, and session callback failures now force `ownerStepUpRequired=true` instead of throwing.
+- Added deployment/startup guidance to run `pnpm prisma:deploy` as a migration prerequisite and documented startup warnings when MFA privilege-session schema is absent.
 - Fixed MFA privilege-session lookup to fail closed when Prisma client does not expose the `privilegeSession` delegate, preventing `JWTSessionError` crashes in session callback paths.
 - Expanded configuration docs for Cloudflare + Spaceship DNS, `AUTH_URL` requirements, and Discord OAuth callback setup to prevent Auth.js configuration redirect failures.
 

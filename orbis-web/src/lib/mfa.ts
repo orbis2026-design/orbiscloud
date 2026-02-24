@@ -143,10 +143,50 @@ export async function hasActivePrivilegeSession(args: {
     if (isMissingSchemaPrismaError(error)) {
       console.warn({
         event: "owner_mfa_schema_unavailable",
+        operation: "privilegeSession.findFirst",
+        fallback: "no_active_privilege_session",
         code: (error as { code?: string }).code ?? null,
+        message: error instanceof Error ? error.message : String(error),
       });
       return null;
     }
     throw error;
+  }
+}
+
+export async function warnPrivilegeSessionSchemaOnStartup() {
+  const g = globalThis as any;
+  if (g.__orbisPrivilegeSessionSchemaStartupChecked) return;
+  g.__orbisPrivilegeSessionSchemaStartupChecked = true;
+
+  const privilegeSession = (prisma as any)?.privilegeSession;
+  if (!privilegeSession?.findFirst) {
+    console.warn({
+      event: "owner_mfa_schema_unavailable",
+      operation: "startup.privilegeSession.delegate_check",
+      fallback: "owner_step_up_required",
+      reason: "prisma_delegate_missing",
+    });
+    return;
+  }
+
+  try {
+    await privilegeSession.findFirst({ where: { id: "__orbis_schema_probe__" }, select: { id: true } });
+  } catch (error) {
+    if (isMissingSchemaPrismaError(error)) {
+      console.warn({
+        event: "owner_mfa_schema_unavailable",
+        operation: "startup.privilegeSession.findFirst",
+        fallback: "owner_step_up_required",
+        code: (error as { code?: string }).code ?? null,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+    console.warn({
+      event: "owner_mfa_schema_probe_failed",
+      operation: "startup.privilegeSession.findFirst",
+      message: error instanceof Error ? error.message : String(error),
+    });
   }
 }
