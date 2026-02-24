@@ -24,23 +24,18 @@ function deriveEventType(payload: any): string {
   return String(payload?.type || payload?.event_type || payload?.event || "unknown");
 }
 
-function receiverCandidates(payload: any): string[] {
+function purchaserIdentity(payload: any): { purchaserUuid: string | null; purchaserDiscordId: string | null } {
   const custom =
     payload?.subject?.custom ??
     payload?.subject?.custom_fields ??
     payload?.custom ??
     payload?.custom_fields ??
     {};
-  const values = [
-    custom?.finalized_receiver_ign,
-    custom?.receiver_ign,
-    payload?.subject?.username,
-    payload?.username,
-  ]
-    .map((v) => String(v || "").trim())
-    .filter(Boolean);
 
-  return [...new Set(values)];
+  const purchaserUuid = String(custom?.purchaser_uuid || "").trim() || null;
+  const purchaserDiscordId = String(custom?.purchaser_discord_id || "").trim() || null;
+
+  return { purchaserUuid, purchaserDiscordId };
 }
 
 function finalizedReceiverIgn(payload: any): string | null {
@@ -90,14 +85,15 @@ export async function POST(req: Request) {
   }
 
   const finalizedIgn = finalizedReceiverIgn(payload);
-  const candidates = receiverCandidates(payload);
-  if (!finalizedIgn || candidates.length > 1) {
+  const purchaser = purchaserIdentity(payload);
+  if (!finalizedIgn) {
     await logWebhookEvent("tebex.webhook.rejected", {
       traceId,
-      reason: !finalizedIgn ? "missing_finalized_receiver_ign" : "ambiguous_receiver_ign",
-      receiverCandidates: candidates,
+      reason: "missing_finalized_receiver_ign",
+      purchaserUuid: purchaser.purchaserUuid,
+      purchaserDiscordId: purchaser.purchaserDiscordId,
     });
-    return NextResponse.json({ error: "Ambiguous receiver payload", traceId }, { status: 400 });
+    return NextResponse.json({ error: "Missing finalized receiver IGN", traceId }, { status: 400 });
   }
 
   const idempotencyKey = deriveIdempotencyKey(payload, rawBody);
@@ -112,6 +108,8 @@ export async function POST(req: Request) {
       idempotencyKey,
       eventId: existing.id,
       finalizedIgn,
+      purchaserUuid: purchaser.purchaserUuid,
+      purchaserDiscordId: purchaser.purchaserDiscordId,
     });
     return NextResponse.json({ ok: true, duplicate: true, id: existing.id, traceId });
   }
@@ -135,6 +133,8 @@ export async function POST(req: Request) {
     idempotencyKey,
     eventId: row.id,
     finalizedIgn,
+    purchaserUuid: purchaser.purchaserUuid,
+    purchaserDiscordId: purchaser.purchaserDiscordId,
   });
 
   return NextResponse.json({ ok: true, id: row.id, traceId });

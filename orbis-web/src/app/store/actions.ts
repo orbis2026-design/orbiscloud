@@ -42,7 +42,7 @@ const checkoutFormSchema = z.object({
 export async function createTebexCheckoutAction(formData: FormData) {
   const session = await auth();
   if (!session?.accessToken || !session.discordId) {
-    throw new Error("You must be signed in to checkout");
+    throw new Error("Discord sign-in is required to checkout");
   }
 
   const parsed = checkoutFormSchema.safeParse({
@@ -67,22 +67,21 @@ export async function createTebexCheckoutAction(formData: FormData) {
     expectedDiscordId: session.discordId,
   });
 
-  const receiver = linked.find(
-    (row) => row.ign.toLowerCase() === parsed.data.receiverIgn.toLowerCase(),
-  );
-  if (!receiver) {
-    throw new Error("receiverIgn must match one of your linked accounts");
+  if (linked.length === 0) {
+    throw new Error("Checkout requires at least one linked Minecraft account");
   }
+
+  const purchaser = linked[0];
 
   await prisma.siteEvent.create({
     data: {
       type: "tebex.checkout.precreate",
       metadata: {
         productKeys: lines.map((line) => line.key),
-        receiverIgn: parsed.data.receiverIgn,
-        giftIgn: parsed.data.giftIgn ?? null,
-        discordId: session.discordId,
-        uuid: receiver.uuid,
+        finalizedReceiverIgn: parsed.data.receiverIgn,
+        giftNote: parsed.data.giftIgn ?? null,
+        purchaserDiscordId: session.discordId,
+        purchaserUuid: purchaser.uuid,
       },
     },
   });
@@ -91,8 +90,8 @@ export async function createTebexCheckoutAction(formData: FormData) {
     lines,
     receiverIgn: parsed.data.receiverIgn,
     giftIgn: parsed.data.giftIgn,
-    discordId: session.discordId,
-    uuid: receiver.uuid,
+    purchaserUuid: purchaser.uuid,
+    purchaserDiscordId: session.discordId,
   });
 
   redirect(checkout.checkoutUrl);
