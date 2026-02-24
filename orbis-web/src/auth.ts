@@ -28,15 +28,16 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     async jwt({ token, user, account, profile }) {
       const configuredOwnerIds = configuredOwnerDiscordIds();
       const now = Date.now();
+      const isSignInInvocation = account?.provider === "discord";
       const previousRole = (token as any).role === "ADMIN" ? "ADMIN" : "USER";
       const roleCheckedAt = Number((token as any).roleCheckedAt ?? 0);
       const shouldRefreshRoles =
-        account?.provider === "discord" ||
+        isSignInInvocation ||
         !Number.isFinite(roleCheckedAt) ||
         roleCheckedAt <= 0 ||
         now - roleCheckedAt >= ROLE_REFRESH_INTERVAL_MS;
 
-      if (account?.provider === "discord") {
+      if (isSignInInvocation) {
         if (account.access_token) token.accessToken = account.access_token;
         token.discordId =
           typeof (profile as any)?.id === "string" ? (profile as any).id : token.discordId;
@@ -91,9 +92,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (!(token as any).role) {
         (token as any).role = (token as any).isOwner ? "ADMIN" : "USER";
       }
+      if (!Number.isFinite(Number((token as any).roleCheckedAt))) {
+        (token as any).roleCheckedAt = now;
+      }
 
       const currentRole = (token as any).role === "ADMIN" ? "ADMIN" : "USER";
-      if (token.discordId && previousRole !== currentRole) {
+      const transition = `${previousRole}->${currentRole}`;
+      if (token.discordId && (transition === "USER->ADMIN" || transition === "ADMIN->USER")) {
         await auditLog({
           actorUserId: (token as any).uid ?? null,
           actorEmail: (token as any).email ?? null,
@@ -104,7 +109,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             discordId: token.discordId,
             fromRole: previousRole,
             toRole: currentRole,
-            transition: `${previousRole} -> ${currentRole}`,
+            transition,
           },
         });
       }
