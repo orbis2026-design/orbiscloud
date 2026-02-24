@@ -36,18 +36,24 @@ export async function updateSettingsAction(input: z.infer<typeof jsonSchema>) {
 
   await ensureSiteSettingsRow();
 
+  let updatedById: string | null = session.user?.id ?? null;
+  if (updatedById) {
+    const existingUser = await prisma.user.findUnique({ where: { id: updatedById }, select: { id: true } });
+    if (!existingUser) updatedById = null;
+  }
+
   await prisma.siteSettings.upsert({
     where: { id: 1 },
     update: {
       theme,
       store: nextStore,
-      updatedById: session.user!.id,
+      updatedById,
     },
     create: {
       id: 1,
       theme,
       store: nextStore,
-      updatedById: session.user!.id,
+      updatedById,
     },
   });
 
