@@ -62,6 +62,12 @@ SUPPORT_ROLE_ID = int(_env("SUPPORT_ROLE_ID", str(ADMIN_ROLE_ID)))
 LINKED_ROLE_ID = int(os.getenv("LINKED_ROLE_ID") or "0")
 OWNER_DISCORD_IDS = set(int(x.strip()) for x in _env("OWNER_DISCORD_IDS", "").split(",") if x.strip().isdigit())
 
+print(
+    "[Orbis] startup env validation "
+    f"owner_id_count={len(OWNER_DISCORD_IDS)} "
+    f"admin_role_configured={ADMIN_ROLE_ID > 0}"
+)
+
 API_BIND_HOST = _env("API_BIND_HOST", "127.0.0.1")
 API_BIND_PORT = int(_env("API_BIND_PORT", "8765"))
 API_SHARED_SECRET = _env("API_SHARED_SECRET")
