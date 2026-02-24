@@ -59,7 +59,13 @@ In the Discord application for Orbis Web:
 
 ## MFA/privilege-session behavior in partial DB deployments
 
-When Prisma client is generated without the `privilegeSession` model delegate, MFA privilege checks now fail closed (no active privilege session) instead of throwing runtime errors.
+Before deploying new web builds, run:
+
+```bash
+pnpm prisma:deploy
+```
+
+If `privilegeSession` tables/columns are absent (or Prisma delegate/schema is missing), startup emits a structured warning event and owner/admin session evaluation fails closed by setting `ownerStepUpRequired=true`.
 
 ## Owner access control environment variables
 

@@ -95,17 +95,25 @@ pnpm typecheck
 
 ### 5) Production build/start commands
 
+Migration prerequisite check (required before app startup):
+
+```bash
+# verify and apply production migrations before boot
+pnpm prisma:deploy
+```
+
+Then build/start:
+
 ```bash
 # install exact locked deps
 pnpm install --frozen-lockfile
-
-# apply production migrations
-pnpm prisma:deploy
 
 # build and run
 pnpm build
 pnpm start
 ```
+
+If required MFA privilege-session tables/columns are missing, startup logs a structured warning and owner/admin sessions default to `ownerStepUpRequired=true` until migrations are applied.
 
 ### 6) Production process example (systemd)
 

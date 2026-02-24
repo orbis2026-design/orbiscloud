@@ -2,11 +2,12 @@ import NextAuth from "next-auth";
 import Discord from "next-auth/providers/discord";
 import { auditLog } from "@/lib/audit";
 import { ensureDiscordUser } from "@/lib/auth-user";
-import { hasActivePrivilegeSession } from "@/lib/mfa";
+import { hasActivePrivilegeSession, warnPrivilegeSessionSchemaOnStartup } from "@/lib/mfa";
 import { fetchStorefrontAccess } from "@/lib/orbis-cloud";
 import { configuredOwnerDiscordIds, logOwnerEnvStartup } from "@/lib/owner-config";
 
 logOwnerEnvStartup("orbis-web");
+void warnPrivilegeSessionSchemaOnStartup();
 
 const ROLE_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
 
@@ -125,7 +126,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         try {
           const active = await hasActivePrivilegeSession({ userId: uid, scope: "OWNER" });
           ownerStepUpRequired = !Boolean(active);
-        } catch {
+        } catch (error) {
+          console.warn({
+            event: "owner_mfa_lookup_failed",
+            operation: "auth.session.hasActivePrivilegeSession",
+            fallback: "owner_step_up_required",
+            message: error instanceof Error ? error.message : String(error),
+          });
           ownerStepUpRequired = true;
         }
       }
