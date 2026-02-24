@@ -21,6 +21,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   },
   callbacks: {
     async jwt({ token, user, account, profile }) {
+      const configuredOwnerIds = new Set(
+        (process.env.ORBIS_OWNER_DISCORD_IDS ?? "")
+          .split(",")
+          .map((id) => id.trim())
+          .filter(Boolean),
+      );
+
       if (account?.provider === "discord") {
         if (account.access_token) token.accessToken = account.access_token;
         token.discordId =
@@ -52,19 +59,25 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         if (discordId && accessToken) {
           try {
             const access = await fetchStorefrontAccess({ discordAccessToken: accessToken });
-            const isLinkedIdentity = access.discordId === discordId;
-            token.role = isLinkedIdentity && (access.isAdmin || access.isOwner) ? "ADMIN" : "USER";
-            token.isOwner = isLinkedIdentity ? access.isOwner : false;
+            const isConfiguredOwner = configuredOwnerIds.has(discordId);
+            token.role = access.isAdmin || access.isOwner || isConfiguredOwner ? "ADMIN" : "USER";
+            token.isOwner = access.isOwner || isConfiguredOwner;
           } catch {
-            token.role = "USER";
-            token.isOwner = false;
+            const isConfiguredOwner = configuredOwnerIds.has(discordId);
+            token.role = isConfiguredOwner ? "ADMIN" : "USER";
+            token.isOwner = isConfiguredOwner;
           }
         } else {
-          token.role = "USER";
-          token.isOwner = false;
+          const isConfiguredOwner = configuredOwnerIds.has(discordId);
+          token.role = isConfiguredOwner ? "ADMIN" : "USER";
+          token.isOwner = isConfiguredOwner;
         }
 
         token.username = token.discordUsername ?? token.username ?? "";
+      }
+
+      if (!(token as any).role) {
+        (token as any).role = (token as any).isOwner ? "ADMIN" : "USER";
       }
 
       return token;
