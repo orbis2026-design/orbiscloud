@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { z } from "zod";
 import { getControlPlaneContract } from "@/lib/control-plane-contract";
+import { resolveCloudSigningKey } from "@/lib/control-secrets";
 
 const linkedResponseSchema = z.object({
   ok: z.boolean().optional(),
@@ -45,14 +46,6 @@ function mustEnv(key: string): string {
 function baseUrl(): string {
   const raw = mustEnv("ORBIS_CLOUD_BASE_URL");
   return raw.endsWith("/") ? raw.slice(0, -1) : raw;
-}
-
-function keyId(): string {
-  return process.env.ORBIS_STOREFRONT_KEY_ID?.trim() || "storefront";
-}
-
-function secret(): string {
-  return mustEnv("ORBIS_STOREFRONT_SECRET");
 }
 
 function resolveCloudAuthorization(discordBearerToken?: string): string {
@@ -108,6 +101,7 @@ export async function orbisSignedFetch(
     init.body === undefined ? Buffer.from("") : Buffer.from(JSON.stringify(init.body));
   const ts = Math.floor(Date.now() / 1000);
   const nonce = crypto.randomUUID();
+  const signingKey = resolveCloudSigningKey();
 
   const sig = buildOrbisV2Signature({
     ts,
@@ -115,7 +109,7 @@ export async function orbisSignedFetch(
     method,
     pathAndQuery,
     bodyBytes,
-    secretValue: secret(),
+    secretValue: signingKey.secret,
   });
 
   const headers: Record<string, string> = {
@@ -124,7 +118,7 @@ export async function orbisSignedFetch(
     "X-Orbis-Ts": String(ts),
     "X-Orbis-Nonce": nonce,
     "X-Orbis-Sig": sig,
-    "X-Orbis-KeyId": keyId(),
+    "X-Orbis-KeyId": signingKey.keyId,
   };
 
   if (init.traceId?.trim()) headers["X-Orbis-Trace-Id"] = init.traceId.trim();
