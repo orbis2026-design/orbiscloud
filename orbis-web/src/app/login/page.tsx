@@ -17,7 +17,7 @@ export default async function LoginPage({
           <div>
             <div className="text-xl font-semibold">Login</div>
             <div className="mt-1 text-sm text-white/60">
-              Sign in with Discord. Admin/owner access is granted from Cloudbot role-id allowlist.
+              Staff login only. Sign in with Discord to access admin and owner tooling.
             </div>
           </div>
 
@@ -37,7 +37,7 @@ export default async function LoginPage({
           </form>
 
           <div className="text-xs text-white/50">
-            No email/password login is used. Return to the{" "}
+            Customer checkout now uses Minecraft username-only header login. Return to the{" "}
             <SmartLink href="/store" className="underline decoration-white/20 hover:decoration-white/60">
               store
             </SmartLink>
