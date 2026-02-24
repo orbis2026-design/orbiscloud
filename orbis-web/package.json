@@ -15,6 +15,7 @@
     "prisma:generate": "prisma generate",
     "prisma:deploy": "prisma migrate deploy",
     "prisma:migrate": "prisma migrate dev",
+    "db:repair": "node scripts/db-repair.mjs",
     "db:seed": "node --loader ts-node/esm prisma/seed.ts",
     "test": "vitest run",
     "test:watch": "vitest",

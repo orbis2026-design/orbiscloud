@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed owner MFA redirect loop by moving protected owner layout/page under route group `src/app/owner/(protected)` so `/owner/verify` can render without triggering step-up redirects.
+- Added `pnpm db:repair` universal Prisma repair script (`migrate deploy` + optional `db push` fallback + status check) and wired `db:first-run` to use it.
+- Owner layout now redirects to `/owner/verify?next=/owner` when step-up is required instead of surfacing a raw error page.
 - Hardened owner MFA lookup behavior: missing Prisma schema/table/column errors around `privilegeSession.findFirst` now return no active privilege with structured warnings, and session callback failures now force `ownerStepUpRequired=true` instead of throwing.
 - Added deployment/startup guidance to run `pnpm prisma:deploy` as a migration prerequisite and documented startup warnings when MFA privilege-session schema is absent.
 - Fixed MFA privilege-session lookup to fail closed when Prisma client does not expose the `privilegeSession` delegate, preventing `JWTSessionError` crashes in session callback paths.
