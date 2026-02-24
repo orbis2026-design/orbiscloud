@@ -11,9 +11,23 @@ export async function requireSession() {
   return session;
 }
 
+function resolveSessionRole(session: any): UserRole {
+  const explicitRole = String((session?.user as any)?.role ?? "").toUpperCase();
+  if (explicitRole === "ADMIN" || explicitRole === "USER") return explicitRole as UserRole;
+
+  const isOwner = Boolean((session as any)?.isOwner ?? (session?.user as any)?.isOwner);
+  if (isOwner) return "ADMIN";
+
+  const discordId = String((session as any)?.discordId ?? "").trim();
+  if (discordId && configuredOwnerDiscordIds().has(discordId)) return "ADMIN";
+
+  return "USER";
+}
+
 export async function requireRole(allowed: UserRole[]) {
   const session = await requireSession();
-  const role = (session.user as any).role as UserRole;
+  const role = resolveSessionRole(session);
+  (session.user as any).role = role;
   if (!hasRole(role, allowed)) throw new Error("Forbidden");
   return session;
 }
