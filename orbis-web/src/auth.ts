@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
 import { ADMIN_COOKIE_NAME, clearAdminAuthCookie, isAdminCookieValid } from "@/lib/admin-auth";
 
+// Admin auth runs in service-credential mode: local admin sessions do not carry Discord identity/tokens.
 type SimpleSession = {
   user: {
     id: string;
@@ -12,9 +13,6 @@ type SimpleSession = {
     username?: string;
   };
   isOwner: true;
-  accessToken?: string;
-  discordId?: string;
-  discordUsername?: string;
 };
 
 export async function auth(): Promise<SimpleSession | null> {

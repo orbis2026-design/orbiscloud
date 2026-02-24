@@ -55,6 +55,18 @@ function secret(): string {
   return mustEnv("ORBIS_STOREFRONT_SECRET");
 }
 
+function resolveCloudAuthorization(discordBearerToken?: string): string {
+  const userToken = discordBearerToken?.trim();
+  if (userToken) return `Bearer ${userToken}`;
+
+  const serviceToken = process.env.ORBIS_CLOUD_SERVICE_TOKEN?.trim();
+  if (serviceToken) return `Bearer ${serviceToken}`;
+
+  throw new Error(
+    "Missing Cloud authorization: set ORBIS_CLOUD_SERVICE_TOKEN for service mode or provide a Discord token.",
+  );
+}
+
 function sha256Hex(buf: Buffer): string {
   return crypto.createHash("sha256").update(buf).digest("hex");
 }
@@ -75,16 +87,25 @@ export function buildOrbisV2Signature(args: {
   return hmacHex(args.secretValue, canon);
 }
 
-export async function orbisSignedFetch(pathAndQuery: string, init: {
-  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-  body?: unknown;
-  bearerDiscordToken: string;
-  timeoutMs?: number;
-  traceId?: string;
-}): Promise<unknown> {
+export async function orbisSignedFetch(
+  pathAndQuery: string,
+  init: {
+    method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+    body?: unknown;
+    bearerDiscordToken?: string;
+    timeoutMs?: number;
+    traceId?: string;
+  },
+): Promise<unknown> {
   getControlPlaneContract();
-  const method = (init.method ?? "GET").toUpperCase() as "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-  const bodyBytes = init.body === undefined ? Buffer.from("") : Buffer.from(JSON.stringify(init.body));
+  const method = (init.method ?? "GET").toUpperCase() as
+    | "GET"
+    | "POST"
+    | "PUT"
+    | "PATCH"
+    | "DELETE";
+  const bodyBytes =
+    init.body === undefined ? Buffer.from("") : Buffer.from(JSON.stringify(init.body));
   const ts = Math.floor(Date.now() / 1000);
   const nonce = crypto.randomUUID();
 
@@ -99,7 +120,7 @@ export async function orbisSignedFetch(pathAndQuery: string, init: {
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    Authorization: `Bearer ${init.bearerDiscordToken}`,
+    Authorization: resolveCloudAuthorization(init.bearerDiscordToken),
     "X-Orbis-Ts": String(ts),
     "X-Orbis-Nonce": nonce,
     "X-Orbis-Sig": sig,
@@ -122,7 +143,9 @@ export async function orbisSignedFetch(pathAndQuery: string, init: {
 
     const text = await response.text().catch(() => "");
     if (!response.ok) {
-      throw new Error(`Orbis Cloud ${pathAndQuery} failed: ${response.status}${text ? ` - ${text}` : ""}`);
+      throw new Error(
+        `Orbis Cloud ${pathAndQuery} failed: ${response.status}${text ? ` - ${text}` : ""}`,
+      );
     }
 
     return text ? JSON.parse(text) : null;
@@ -156,7 +179,9 @@ export async function fetchLinkedAccounts(input: {
   }));
 }
 
-export async function fetchStorefrontAccess(input: { discordAccessToken: string }): Promise<StorefrontAccess> {
+export async function fetchStorefrontAccess(input: {
+  discordAccessToken: string;
+}): Promise<StorefrontAccess> {
   const data = await orbisSignedFetch("/storefront/access", {
     method: "GET",
     bearerDiscordToken: input.discordAccessToken,
@@ -170,7 +195,6 @@ export async function fetchStorefrontAccess(input: { discordAccessToken: string 
     isOwner: Boolean(parsed.is_owner),
   };
 }
-
 
 const configStateResponseSchema = z.object({
   ok: z.boolean(),
@@ -191,10 +215,12 @@ const configStateResponseSchema = z.object({
 
 export type ConfigStateItem = z.infer<typeof configStateResponseSchema>["items"][number];
 
-export async function fetchConfigState(input: { discordAccessToken: string }): Promise<ConfigStateItem[]> {
+export async function fetchConfigState(input?: {
+  discordAccessToken?: string;
+}): Promise<ConfigStateItem[]> {
   const data = await orbisSignedFetch("/config/state", {
     method: "GET",
-    bearerDiscordToken: input.discordAccessToken,
+    bearerDiscordToken: input?.discordAccessToken,
     timeoutMs: 7000,
   });
   return configStateResponseSchema.parse(data).items;

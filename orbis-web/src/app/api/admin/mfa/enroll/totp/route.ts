@@ -29,8 +29,7 @@ export async function POST() {
   });
 
   const issuer = process.env.MFA_TOTP_ISSUER?.trim() || "Orbis Cloud";
-  const accountName =
-    session.discordUsername ?? session.user?.username ?? session.user?.id ?? "owner";
+  const accountName = session.user?.username ?? session.user?.id ?? "owner";
 
   return NextResponse.json({
     methodId: method.id,
