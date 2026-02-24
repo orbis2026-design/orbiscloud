@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { randomUUID } from "node:crypto";
 import { auth } from "@/auth";
 import { fetchLinkedAccounts } from "@/lib/orbis-cloud";
 import { createTebexCheckoutSession, checkoutRequestSchema } from "@/lib/tebex/checkout";
@@ -30,11 +31,13 @@ export async function POST(req: Request) {
   }
 
   const purchaser = linked[0];
+  const checkoutReferenceId = randomUUID();
 
   const parsed = checkoutRequestSchema.safeParse({
     ...((body as Record<string, unknown>) || {}),
     purchaserUuid: purchaser.uuid,
     purchaserDiscordId: session.discordId,
+    checkoutReferenceId,
   });
   if (!parsed.success) {
     return NextResponse.json(
@@ -43,10 +46,11 @@ export async function POST(req: Request) {
     );
   }
 
-  await prisma.siteEvent.create({
+  const precreateEvent = await prisma.siteEvent.create({
     data: {
       type: "tebex.checkout.precreate",
       metadata: {
+        checkoutReferenceId,
         productKeys: parsed.data.lines.map((line) => line.key),
         finalizedReceiverIgn: parsed.data.receiverIgn,
         giftNote: parsed.data.giftIgn ?? null,
@@ -54,6 +58,7 @@ export async function POST(req: Request) {
         purchaserUuid: purchaser.uuid,
       },
     },
+    select: { id: true },
   });
 
   const checkout = await createTebexCheckoutSession({
@@ -62,10 +67,25 @@ export async function POST(req: Request) {
     giftIgn: parsed.data.giftIgn,
     purchaserUuid: purchaser.uuid,
     purchaserDiscordId: session.discordId,
+    checkoutReferenceId,
+  });
+
+  await prisma.siteEvent.create({
+    data: {
+      type: "tebex.checkout.created",
+      metadata: {
+        checkoutReferenceId,
+        basketIdent: checkout.basketIdent,
+        precreateEventId: precreateEvent.id,
+        purchaserDiscordId: session.discordId,
+        purchaserUuid: purchaser.uuid,
+      },
+    },
   });
 
   return NextResponse.json({
     checkoutUrl: checkout.checkoutUrl,
     basketIdent: checkout.basketIdent,
+    checkoutReferenceId,
   });
 }

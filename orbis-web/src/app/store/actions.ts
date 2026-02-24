@@ -2,6 +2,8 @@
 
 import { z } from "zod";
 import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
+import { randomUUID } from "node:crypto";
 import { addToCart } from "@/lib/cart";
 import { prisma } from "@/lib/db";
 import { auth } from "@/auth";
@@ -72,11 +74,13 @@ export async function createTebexCheckoutAction(formData: FormData) {
   }
 
   const purchaser = linked[0];
+  const checkoutReferenceId = randomUUID();
 
-  await prisma.siteEvent.create({
+  const precreateEvent = await prisma.siteEvent.create({
     data: {
       type: "tebex.checkout.precreate",
       metadata: {
+        checkoutReferenceId,
         productKeys: lines.map((line) => line.key),
         finalizedReceiverIgn: parsed.data.receiverIgn,
         giftNote: parsed.data.giftIgn ?? null,
@@ -84,6 +88,7 @@ export async function createTebexCheckoutAction(formData: FormData) {
         purchaserUuid: purchaser.uuid,
       },
     },
+    select: { id: true },
   });
 
   const checkout = await createTebexCheckoutSession({
@@ -92,6 +97,29 @@ export async function createTebexCheckoutAction(formData: FormData) {
     giftIgn: parsed.data.giftIgn,
     purchaserUuid: purchaser.uuid,
     purchaserDiscordId: session.discordId,
+    checkoutReferenceId,
+  });
+
+  await prisma.siteEvent.create({
+    data: {
+      type: "tebex.checkout.created",
+      metadata: {
+        checkoutReferenceId,
+        basketIdent: checkout.basketIdent,
+        precreateEventId: precreateEvent.id,
+        purchaserDiscordId: session.discordId,
+        purchaserUuid: purchaser.uuid,
+      },
+    },
+  });
+
+  const jar = await cookies();
+  jar.set("orbis_checkout_ref", checkoutReferenceId, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 60 * 60,
   });
 
   redirect(checkout.checkoutUrl);
