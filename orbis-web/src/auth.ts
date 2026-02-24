@@ -77,9 +77,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       }
 
       if (!(token as any).role) {
-        const discordId = String((token as any).discordId ?? "").trim();
-        const isConfiguredOwner = configuredOwnerIds.has(discordId);
-        (token as any).role = (token as any).isOwner || isConfiguredOwner ? "ADMIN" : "USER";
+        (token as any).role = (token as any).isOwner ? "ADMIN" : "USER";
       }
 
       return token;
