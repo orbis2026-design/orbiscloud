@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import subprocess
@@ -42,8 +43,6 @@ def _load_keyring() -> Dict[str, dict]:
     if not path:
         return {}
     try:
-        import json
-
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
             if isinstance(data, dict):
@@ -54,6 +53,52 @@ def _load_keyring() -> Dict[str, dict]:
 
 
 KEYRING = _load_keyring()
+
+
+def _validate_startup_config() -> None:
+    if REQUIRE_KEY_ID and not KEYRING:
+        raise RuntimeError(
+            "ORBIS_REQUIRE_KEY_ID=true but ORBIS_KEYRING_JSON did not load any keys. "
+            "Provide a valid keyring file before starting host-agent."
+        )
+
+    invalid_keys: list[str] = []
+    for kid, entry in KEYRING.items():
+        if not isinstance(entry, dict):
+            invalid_keys.append(str(kid))
+            continue
+        secret = str(entry.get("secret") or "").strip()
+        scopes = entry.get("scopes")
+        parsed_scopes = [str(x).strip() for x in scopes] if isinstance(scopes, list) else []
+        if not secret or not parsed_scopes:
+            invalid_keys.append(str(kid))
+
+    if invalid_keys:
+        raise RuntimeError(
+            "Keyring entries missing required fields. Each key requires non-empty secret and scopes list. "
+            f"Invalid key IDs: {', '.join(sorted(invalid_keys))}"
+        )
+
+    print(
+        "[orbis-host-agent] startup auth summary "
+        + json.dumps(
+            {
+                "host": HOST_ID,
+                "mode": MODE,
+                "requireKeyId": REQUIRE_KEY_ID,
+                "allowedServices": sorted(ALLOWED_SERVICES.keys()),
+                "keyIds": sorted(KEYRING.keys()),
+                "scopeCountByKeyId": {
+                    kid: len([str(x).strip() for x in (entry.get("scopes") or []) if str(x).strip()])
+                    for kid, entry in KEYRING.items()
+                    if isinstance(entry, dict)
+                },
+            }
+        )
+    )
+
+
+_validate_startup_config()
 
 _NONCE_CACHE: "OrderedDict[str, int]" = OrderedDict()
 _NONCE_MAX = 10000
@@ -105,7 +150,7 @@ async def verify_sig_v2(request: Request, body: bytes) -> None:
         raise HTTPException(401, "Missing X-Orbis-KeyId")
 
     secret = API_SHARED_SECRET
-    scopes: Set[str] = {"*"}
+    scopes: Set[str] = set()
     if key_id:
         k = KEYRING.get(key_id)
         if not isinstance(k, dict):
@@ -114,8 +159,10 @@ async def verify_sig_v2(request: Request, body: bytes) -> None:
         if not secret:
             raise HTTPException(401, "KeyId missing secret")
         sc = k.get("scopes")
-        if isinstance(sc, list) and sc:
+        if isinstance(sc, list):
             scopes = {str(x).strip() for x in sc if str(x).strip()}
+        if not scopes:
+            raise HTTPException(403, f"KeyId '{key_id}' has no scopes configured; refusing request.")
 
     if not secret:
         raise HTTPException(500, "Server missing signing secret")
@@ -148,9 +195,9 @@ async def verify_sig_v2(request: Request, body: bytes) -> None:
 
 
 def _require_scope(request: Request, needed: str) -> None:
-    scopes = getattr(request.state, "orbis_scopes", {"*"})
+    scopes = getattr(request.state, "orbis_scopes", set())
     if not _scope_allows(set(scopes), needed):
-        raise HTTPException(403, f"Insufficient scope ({needed})")
+        raise HTTPException(403, f"Insufficient scope. Required '{needed}'. Update caller keyring scopes for this host/service.")
 
 
 def _ensure_allowed_service(name: str) -> str:

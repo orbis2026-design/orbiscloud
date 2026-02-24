@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { buildOrbisV2Signature } from "@/lib/orbis-cloud";
+import { assertDirectScopeConfigured, getControlPlaneContract } from "@/lib/control-plane-contract";
 
 export type HostAgentServiceAction = "restart" | "stop" | "disable";
 
@@ -31,8 +32,12 @@ async function hostAgentFetch(input: {
   method: "GET" | "POST";
   traceId: string;
 }): Promise<unknown> {
+  getControlPlaneContract();
   const baseUrl = hostMap()[input.host];
   if (!baseUrl) throw new Error(`Unknown host '${input.host}'`);
+
+  const serviceMatch = input.pathAndQuery.match(/^\/control\/service\/([^/]+)/);
+  if (serviceMatch) assertDirectScopeConfigured(input.host, decodeURIComponent(serviceMatch[1]));
 
   const bodyBytes = Buffer.from("");
   const ts = Math.floor(Date.now() / 1000);

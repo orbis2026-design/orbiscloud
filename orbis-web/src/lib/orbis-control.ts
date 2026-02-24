@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { assertDirectScopeConfigured, getControlPlaneContract } from "@/lib/control-plane-contract";
 
 const SERVICE_ALLOWLIST: Record<string, readonly string[]> = {
   hetzner: ["orbis-cloud.service", "orbis-web"],
@@ -91,9 +92,11 @@ export async function callControlAgent(input: {
   assertControllable(input.host, input.service, input.action);
 
   const agents = hostMap();
+  getControlPlaneContract();
   const baseUrl = agents[input.host];
   if (!baseUrl) throw new Error(`Unknown host '${input.host}'`);
 
+  assertDirectScopeConfigured(input.host, input.service);
   const pathAndQuery = `/control/service/${encodeURIComponent(input.service)}/${input.action}`;
   const method = input.action === "status" ? "GET" : "POST";
   const bodyBytes = Buffer.from("");

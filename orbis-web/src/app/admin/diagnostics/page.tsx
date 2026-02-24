@@ -1,5 +1,6 @@
 import { auth } from "@/auth";
 import { fetchStorefrontAccess } from "@/lib/orbis-cloud";
+import { getControlPlaneContract } from "@/lib/control-plane-contract";
 import { Card, CardContent } from "@/components/ui/card";
 
 export default async function AdminDiagnosticsPage() {
@@ -33,6 +34,32 @@ export default async function AdminDiagnosticsPage() {
     }
   }
 
+  let controlPlane: Record<string, unknown> = {};
+  try {
+    const contract = getControlPlaneContract();
+    controlPlane = {
+      hosts: contract.hosts,
+      webToCloud: {
+        keyId: process.env.ORBIS_STOREFRONT_KEY_ID?.trim() || "storefront",
+        requiredScopes: contract.cloudScopes,
+      },
+      matrix: contract.hosts.map((host) => ({
+        host,
+        webToHostDirect: {
+          keyId: contract.keyId,
+          configuredScopes: contract.directScopesByHost[host] ?? [],
+          wildcard: (contract.directScopesByHost[host] ?? []).includes("*"),
+        },
+        cloudToHostProxied: {
+          configuredScopes: contract.proxiedScopesByHost[host] ?? [],
+          configured: (contract.proxiedScopesByHost[host] ?? []).length > 0,
+        },
+      })),
+    };
+  } catch (error) {
+    controlPlane = { error: error instanceof Error ? error.message : "control_plane_contract_error" };
+  }
+
   return (
     <div className="space-y-6">
       <div>
@@ -56,6 +83,15 @@ export default async function AdminDiagnosticsPage() {
           <div className="text-sm font-semibold text-white/85">Cloud access (/storefront/access)</div>
           <pre className="mt-3 overflow-x-auto rounded-xl border border-white/10 bg-black/30 p-3 text-xs text-white/75">
 {JSON.stringify(cloudAccess, null, 2)}
+          </pre>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent>
+          <div className="text-sm font-semibold text-white/85">Control-plane capability matrix</div>
+          <pre className="mt-3 overflow-x-auto rounded-xl border border-white/10 bg-black/30 p-3 text-xs text-white/75">
+{JSON.stringify(controlPlane, null, 2)}
           </pre>
         </CardContent>
       </Card>

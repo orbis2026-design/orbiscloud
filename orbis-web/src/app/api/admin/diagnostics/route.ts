@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { fetchStorefrontAccess } from "@/lib/orbis-cloud";
+import { getControlPlaneContract } from "@/lib/control-plane-contract";
 
 export async function GET() {
   const session = await auth();
@@ -23,9 +24,37 @@ export async function GET() {
     }
   }
 
+
+  let controlPlane: Record<string, unknown> = {};
+  try {
+    const contract = getControlPlaneContract();
+    controlPlane = {
+      hosts: contract.hosts,
+      webToCloud: {
+        keyId: process.env.ORBIS_STOREFRONT_KEY_ID?.trim() || "storefront",
+        requiredScopes: contract.cloudScopes,
+      },
+      matrix: contract.hosts.map((host) => ({
+        host,
+        webToHostDirect: {
+          keyId: contract.keyId,
+          configuredScopes: contract.directScopesByHost[host] ?? [],
+          wildcard: (contract.directScopesByHost[host] ?? []).includes("*"),
+        },
+        cloudToHostProxied: {
+          configuredScopes: contract.proxiedScopesByHost[host] ?? [],
+          configured: (contract.proxiedScopesByHost[host] ?? []).length > 0,
+        },
+      })),
+    };
+  } catch (error) {
+    controlPlane = { error: error instanceof Error ? error.message : "control_plane_contract_error" };
+  }
+
   return NextResponse.json({
     ok: true,
     effectiveSession: { discordId, role, isOwner },
     cloudAccess,
+    controlPlane,
   });
 }
