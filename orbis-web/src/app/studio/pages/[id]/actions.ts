@@ -68,7 +68,7 @@ export async function saveDraftAction(input: z.infer<typeof saveSchema>) {
     action: "studio.page.save_draft",
     targetType: "page",
     targetId: page.id,
-    metadata: { slug: page.slug, kind: page.kind },
+    metadata: { slug: page.slug, kind: parsed.data.kind },
   });
 }
 
@@ -119,7 +119,7 @@ export async function publishAction(input: z.infer<typeof saveSchema>) {
     action: "studio.page.publish",
     targetType: "page",
     targetId: page.id,
-    metadata: { slug: page.slug, kind: page.kind },
+    metadata: { slug: page.slug, kind: parsed.data.kind },
   });
 }
 
