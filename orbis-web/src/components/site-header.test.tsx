@@ -18,11 +18,10 @@ vi.mock("@/components/gradient-text", () => ({
 }));
 
 vi.mock("@/components/cart-badge", () => ({ CartBadge: () => <div>cart</div> }));
-vi.mock("@/components/auth-buttons", () => ({ AuthButtons: () => <div>auth</div> }));
 vi.mock("@/components/server-ip-badge", () => ({ ServerIpBadge: () => <div>ip</div> }));
 vi.mock("@/components/account-linked-chip", () => ({ AccountLinkedChip: () => <div>chip</div> }));
 vi.mock("@/components/theme-toggle", () => ({ ThemeToggle: () => <div>theme</div> }));
-vi.mock("@/components/currency-switcher", () => ({ CurrencySwitcher: () => <div>currency</div> }));
+vi.mock("@/components/Header", () => ({ Header: () => <div>header-auth</div> }));
 vi.mock("@/components/smart-link", () => ({
   SmartLink: ({ href, children, ...props }: { href: string; children: import("react").ReactNode }) => (
     <a href={href} {...props}>

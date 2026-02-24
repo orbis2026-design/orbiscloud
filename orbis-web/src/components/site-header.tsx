@@ -2,13 +2,12 @@ import React from "react";
 import { auth } from "@/auth";
 import { GradientText } from "@/components/gradient-text";
 import { CartBadge } from "@/components/cart-badge";
-import { AuthButtons } from "@/components/auth-buttons";
 import { SmartLink } from "@/components/smart-link";
 import { getThemeSettings } from "@/lib/settings";
 import { ServerIpBadge } from "@/components/server-ip-badge";
 import { AccountLinkedChip } from "@/components/account-linked-chip";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { CurrencySwitcher } from "@/components/currency-switcher";
+import { Header } from "@/components/Header";
 import { getStoreSettings } from "@/lib/settings";
 import { resolveSessionPrivileges } from "@/lib/session";
 
@@ -49,7 +48,7 @@ export async function SiteHeader() {
         </nav>
 
         <div className="flex items-center gap-2">
-          <CurrencySwitcher options={store.currencyOptions ?? [{ code: "USD", symbol: "$", label: "USD" }]} fallbackCode={store.currencyCode ?? "USD"} />
+          <Header options={store.currencyOptions ?? [{ code: "USD", symbol: "$", label: "USD" }]} fallbackCode={store.currencyCode ?? "USD"} />
           <ThemeToggle />
           <AccountLinkedChip />
           {session?.user && hasAdminAccess ? (
@@ -73,7 +72,6 @@ export async function SiteHeader() {
             </SmartLink>
           ) : null}
           <CartBadge />
-          <AuthButtons />
         </div>
       </div>
     </header>
