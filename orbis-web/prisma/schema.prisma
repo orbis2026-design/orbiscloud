@@ -18,6 +18,14 @@ enum PageStatus {
   PUBLISHED
 }
 
+enum PageKind {
+  STORE_HOME
+  STORE_CATEGORY
+  STORE_PACKAGE
+  POLICY
+  SUPPORT
+}
+
 enum TebexEventStatus {
   RECEIVED
   PROCESSED
@@ -80,6 +88,7 @@ model Page {
   id              String     @id @default(cuid())
   slug            String     @unique
   title           String
+  kind            PageKind   @default(STORE_HOME)
   status          PageStatus @default(DRAFT)
   draftBlocks     Json       @default("[]")
   publishedBlocks Json?
@@ -96,6 +105,7 @@ model Page {
   revisions PageRevision[]
 
   @@index([status])
+  @@index([kind])
 }
 
 model PageRevision {

@@ -5,9 +5,12 @@ import { prisma } from "@/lib/db";
 import { requireRole } from "@/lib/session";
 import { auditLog } from "@/lib/audit";
 
+const pageKinds = ["STORE_HOME", "STORE_CATEGORY", "STORE_PACKAGE", "POLICY", "SUPPORT"] as const;
+
 const createSchema = z.object({
   slug: z.string().min(2).max(64).regex(/^[a-z0-9-]+$/),
   title: z.string().min(1).max(120),
+  kind: z.enum(pageKinds),
 });
 
 export async function createPageAction(input: z.infer<typeof createSchema>) {
@@ -19,6 +22,7 @@ export async function createPageAction(input: z.infer<typeof createSchema>) {
     data: {
       slug: parsed.data.slug,
       title: parsed.data.title,
+      kind: parsed.data.kind,
       status: "DRAFT",
       draftBlocks: [],
       createdById: session.user!.id,
@@ -32,7 +36,7 @@ export async function createPageAction(input: z.infer<typeof createSchema>) {
     action: "studio.page.create",
     targetType: "page",
     targetId: page.id,
-    metadata: { slug: page.slug },
+    metadata: { slug: page.slug, kind: page.kind },
   });
 
   return page.id;

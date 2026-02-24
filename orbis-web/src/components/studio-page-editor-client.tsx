@@ -14,6 +14,7 @@ type StudioPageEditorClientProps = {
     id: string;
     slug: string;
     title: string;
+    kind: string;
     status: string;
     updatedAtIso: string;
   };
@@ -26,6 +27,7 @@ type StudioPageEditorClientProps = {
   initialPreviewBlocks: Block[];
   initialPreviewError: string | null;
   mediaAssets: Array<{ id: string; url: string; alt: string; assetType: string }>;
+  tebexPackages: Array<{ key: string; title: string }>;
   complianceMode: "warn" | "block";
   complianceBlockedPhrases: string[];
   complianceSafeSnippets: string[];
@@ -40,6 +42,7 @@ export function StudioPageEditorClient({
   initialPreviewBlocks,
   initialPreviewError,
   mediaAssets,
+  tebexPackages,
   complianceMode,
   complianceBlockedPhrases,
   complianceSafeSnippets,
@@ -73,9 +76,9 @@ export function StudioPageEditorClient({
     <div className="space-y-6">
       <div className="flex items-end justify-between">
         <div>
-          <div className="text-2xl font-semibold">Edit Page</div>
+          <div className="text-2xl font-semibold">Edit store page/panel</div>
           <div className="mt-1 text-sm text-white/60">
-            Status: <span className="font-mono">{page.status}</span> • Updated {new Date(page.updatedAtIso).toLocaleString()}
+            Model: <span className="font-mono">{page.kind}</span> • Status: <span className="font-mono">{page.status === "DRAFT" ? "UNPUBLISHED_CHANGES" : page.status}</span> • Updated {new Date(page.updatedAtIso).toLocaleString()}
           </div>
         </div>
       </div>
@@ -93,11 +96,22 @@ export function StudioPageEditorClient({
                 <div className="text-xs text-white/60">Slug</div>
                 <Input name="slug" defaultValue={page.slug} />
               </div>
+              <div className="space-y-1">
+                <div className="text-xs text-white/60">Content model</div>
+                <select name="kind" defaultValue={page.kind} className="h-10 w-full rounded-xl border border-white/10 bg-white/5 px-3 text-sm text-white">
+                  <option value="STORE_HOME">store_home</option>
+                  <option value="STORE_CATEGORY">store_category</option>
+                  <option value="STORE_PACKAGE">store_package</option>
+                  <option value="POLICY">policy</option>
+                  <option value="SUPPORT">support</option>
+                </select>
+              </div>
 
               <BlockBuilderEditor
                 name="blocksJson"
                 initialJson={initialJson}
                 mediaAssets={mediaAssets}
+                tebexPackages={tebexPackages}
                 onPreviewChange={(next) => {
                   setPreviewBlocks(next.blocks);
                   setPreviewError(next.error);
@@ -106,7 +120,7 @@ export function StudioPageEditorClient({
 
               <div className="flex flex-wrap gap-2">
                 <Button type="submit" name="intent" value="save" variant="subtle">
-                  Save draft
+                  Save unpublished changes
                 </Button>
                 <Button type="submit" name="intent" value="publish">
                   Publish

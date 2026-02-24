@@ -13,10 +13,10 @@ function pretty(obj: unknown) {
 export default async function PageEditor({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
 
-  const [page, revisions, media, settings] = await Promise.all([
+  const [page, revisions, media, tebexPackages, settings] = await Promise.all([
     prisma.page.findUnique({
       where: { id },
-      select: { id: true, slug: true, title: true, status: true, draftBlocks: true, updatedAt: true },
+      select: { id: true, slug: true, title: true, kind: true, status: true, draftBlocks: true, updatedAt: true },
     }),
     prisma.pageRevision.findMany({
       where: { pageId: id },
@@ -29,6 +29,7 @@ export default async function PageEditor({ params }: { params: Promise<{ id: str
       take: 60,
       select: { id: true, url: true, alt: true, assetType: true },
     }),
+    prisma.product.findMany({ where: { active: true }, orderBy: { title: "asc" }, select: { key: true, title: true } }),
     getSiteSettings(),
   ]);
 
@@ -54,11 +55,12 @@ export default async function PageEditor({ params }: { params: Promise<{ id: str
     const title = String(formData.get("title") ?? "");
     const slug = String(formData.get("slug") ?? "");
     const blocksJson = String(formData.get("blocksJson") ?? "");
+    const kind = String(formData.get("kind") ?? "STORE_HOME") as any;
     const intent = String(formData.get("intent") ?? "save");
     const complianceAck = String(formData.get("complianceAck") ?? "") === "on";
 
-    if (intent === "publish") await publishAction({ id, title, slug, blocksJson, complianceAck });
-    else await saveDraftAction({ id, title, slug, blocksJson });
+    if (intent === "publish") await publishAction({ id, title, slug, kind, blocksJson, complianceAck });
+    else await saveDraftAction({ id, title, slug, kind, blocksJson });
   }
 
   async function rollbackAction(formData: FormData) {
@@ -74,6 +76,7 @@ export default async function PageEditor({ params }: { params: Promise<{ id: str
         id: page.id,
         slug: page.slug,
         title: page.title,
+        kind: page.kind,
         status: page.status,
         updatedAtIso: page.updatedAt.toISOString(),
       }}
@@ -86,6 +89,7 @@ export default async function PageEditor({ params }: { params: Promise<{ id: str
       initialPreviewBlocks={previewBlocks}
       initialPreviewError={previewError}
       mediaAssets={media.map((item) => ({ id: item.id, url: item.url, alt: item.alt ?? "", assetType: item.assetType ?? "image" }))}
+      tebexPackages={tebexPackages}
       complianceMode={compliance.mode}
       complianceBlockedPhrases={compliance.blockedPhrases}
       complianceSafeSnippets={COMPLIANCE_SAFE_SNIPPETS}
