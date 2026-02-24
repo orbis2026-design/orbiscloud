@@ -15,6 +15,19 @@ export type ProductRow = {
   active: boolean;
 };
 
+const productCoreSelect = {
+  id: true,
+  key: true,
+  category: true,
+  title: true,
+  blurb: true,
+  lore: true,
+  rarity: true,
+  orbsPrice: true,
+  tebexPackageId: true,
+  active: true,
+} as const;
+
 function normalize(r: any): ProductRow {
   return {
     id: r.id,
@@ -37,6 +50,7 @@ export async function listActiveProductsByCategory(category: string): Promise<Pr
       const rows = await prisma.product.findMany({
         where: { category, active: true },
         orderBy: { orbsPrice: "asc" },
+        select: productCoreSelect,
       });
       return rows.map(normalize);
     },
@@ -60,7 +74,7 @@ export async function listActiveCategories(): Promise<string[]> {
 export async function getProductByKey(key: string): Promise<ProductRow | null> {
   const fetchByKey = unstable_cache(
     async () => {
-      const r = await prisma.product.findUnique({ where: { key } });
+      const r = await prisma.product.findUnique({ where: { key }, select: productCoreSelect });
       if (!r || !r.active) return null;
       return normalize(r);
     },
