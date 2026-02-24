@@ -9,11 +9,12 @@
 
 ## 2) Service bootstrap order
 1. **orbis-bot** (Cloud API + Discord bot)
-2. **orbis-velocity-link** (proxy edge)
-3. **orbis-paper-agent** (backend execution)
-4. **orbis-web** (public/admin webstore)
+2. **orbis-host-agent** (owner-control host operations)
+3. **orbis-velocity-link** (proxy edge)
+4. **orbis-paper-agent** (backend execution)
+5. **orbis-web** (public/admin webstore)
 
-This order ensures API availability before edge/game consumers start polling.
+This order ensures API availability before edge/game consumers start polling, and ensures owner-control host operations are available before owner control usage.
 
 ## 3) orbis-bot setup
 ```bash
@@ -73,6 +74,22 @@ python -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/uvicorn agent:APP --host 0.0.0.0 --port 8091
 ```
+
+
+### 5.6) Owner control readiness checklist
+
+Before invoking owner-control service actions, verify all of the following:
+
+- **Service healthy:** host-agent is active and healthy.
+  ```bash
+  sudo systemctl status orbis-host-agent.service --no-pager
+  curl -i http://127.0.0.1:8091/health
+  ```
+- **Key scope match:** keyring used by host-agent includes scopes for expected target operations, e.g.
+  `control:service:<host>:<service>`.
+- **Signed call test:** perform a real signed v2 control call from the owner-control path and confirm a `2xx` response for an allowed service operation.
+
+Do not enable owner-control UI/actions for a host until this checklist passes.
 
 ## 6) orbis-web setup
 
