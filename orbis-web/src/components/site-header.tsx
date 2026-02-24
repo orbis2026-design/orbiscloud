@@ -1,3 +1,4 @@
+import React from "react";
 import { auth } from "@/auth";
 import { GradientText } from "@/components/gradient-text";
 import { CartBadge } from "@/components/cart-badge";
@@ -9,6 +10,7 @@ import { AccountLinkedChip } from "@/components/account-linked-chip";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { CurrencySwitcher } from "@/components/currency-switcher";
 import { getStoreSettings } from "@/lib/settings";
+import { resolveSessionPrivileges } from "@/lib/session";
 
 const tabs = [
   { href: "/store/category/ranks", label: "Ranks" },
@@ -19,8 +21,7 @@ const tabs = [
 
 export async function SiteHeader() {
   const session = await auth();
-  const role = session?.user?.role ?? "USER";
-  const isOwner = Boolean((session?.user as any)?.isOwner ?? (session as any)?.isOwner);
+  const { hasAdminAccess, isOwner } = resolveSessionPrivileges(session);
   const theme = await getThemeSettings();
   const store = await getStoreSettings();
   const serverIp = process.env.NEXT_PUBLIC_SERVER_IP?.trim() || "mc.playorbis.org";
@@ -51,19 +52,21 @@ export async function SiteHeader() {
           <CurrencySwitcher options={store.currencyOptions ?? [{ code: "USD", symbol: "$", label: "USD" }]} fallbackCode={store.currencyCode ?? "USD"} />
           <ThemeToggle />
           <AccountLinkedChip />
-          {session?.user && (role === "EDITOR" || role === "ADMIN") ? (
+          {session?.user && hasAdminAccess ? (
             <SmartLink
               href="/admin"
-              className="hidden sm:inline-flex rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/80 hover:bg-white/10"
+              title="Admin access affordance"
+              aria-label="Admin access"
+              className="inline-flex h-1 w-1 overflow-hidden rounded-full border-0 p-0 text-transparent opacity-20 hover:opacity-100 focus:opacity-100"
             >
-              Admin
+              •
             </SmartLink>
           ) : null}
-          {session?.user && (role === "ADMIN" || isOwner) ? (
+          {session?.user && isOwner ? (
             <SmartLink
-              href="/admin"
-              title="Admin access"
-              aria-label="Admin access"
+              href="/owner"
+              title="Owner access affordance"
+              aria-label="Owner access"
               className="inline-flex h-1 w-1 overflow-hidden rounded-full border-0 p-0 text-transparent opacity-20 hover:opacity-100 focus:opacity-100"
             >
               •

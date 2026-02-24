@@ -6,6 +6,31 @@ import { auditLog } from "@/lib/audit";
 import { hasActivePrivilegeSession, sha256Text } from "@/lib/mfa";
 import { configuredOwnerDiscordIds } from "@/lib/owner-config";
 
+export type SessionPrivilegeResolution = {
+  role: UserRole;
+  isOwner: boolean;
+  hasAdminAccess: boolean;
+};
+
+export function resolveSessionPrivileges(session: any): SessionPrivilegeResolution {
+  const explicitRole = String((session?.user as any)?.role ?? "").toUpperCase();
+  const isConfiguredOwner = Boolean((session as any)?.isOwner ?? (session?.user as any)?.isOwner);
+  const discordId = String((session as any)?.discordId ?? "").trim();
+  const isDiscordOwner = discordId ? configuredOwnerDiscordIds().has(discordId) : false;
+  const isOwner = isConfiguredOwner || isDiscordOwner;
+
+  const role: UserRole = isOwner
+    ? "ADMIN"
+    : explicitRole === "ADMIN" || explicitRole === "USER"
+      ? (explicitRole as UserRole)
+      : "USER";
+  return {
+    role,
+    isOwner,
+    hasAdminAccess: role === "ADMIN",
+  };
+}
+
 export async function requireSession() {
   const session = await auth();
   if (!session?.user) throw new Error("Unauthorized");
@@ -13,16 +38,7 @@ export async function requireSession() {
 }
 
 function resolveSessionRole(session: any): UserRole {
-  const explicitRole = String((session?.user as any)?.role ?? "").toUpperCase();
-  if (explicitRole === "ADMIN" || explicitRole === "USER") return explicitRole as UserRole;
-
-  const isOwner = Boolean((session as any)?.isOwner ?? (session?.user as any)?.isOwner);
-  if (isOwner) return "ADMIN";
-
-  const discordId = String((session as any)?.discordId ?? "").trim();
-  if (discordId && configuredOwnerDiscordIds().has(discordId)) return "ADMIN";
-
-  return "USER";
+  return resolveSessionPrivileges(session).role;
 }
 
 export async function requireRole(allowed: UserRole[]) {
