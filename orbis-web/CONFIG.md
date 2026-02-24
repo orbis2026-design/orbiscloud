@@ -67,6 +67,14 @@ pnpm prisma:deploy
 
 If `privilegeSession` tables/columns are absent (or Prisma delegate/schema is missing), startup emits a structured warning event and owner/admin session evaluation fails closed by setting `ownerStepUpRequired=true`.
 
+If deployments ever drift (for example `P2021`/`P2022` missing table/column errors), run:
+
+```bash
+pnpm db:repair
+```
+
+`db:repair` runs `prisma migrate deploy` and falls back to `prisma db push` repair when needed. Disable fallback with `ORBIS_DB_REPAIR_ALLOW_DB_PUSH=false`.
+
 
 ## Control-plane auth contract (required scopes by hop)
 

@@ -28,13 +28,6 @@ if (!process.env.DATABASE_URL) {
   process.exit(1);
 }
 
-run("Prisma client generate", ["prisma:generate"]);
-
-const migrateOk = run("Prisma migrate deploy", ["prisma:deploy"], { allowFailure: true });
-if (!migrateOk) {
-  console.warn("migrate deploy failed; attempting prisma db push as a first-run fallback.");
-  run("Prisma db push fallback", ["exec", "prisma", "db", "push"]);
-}
-
+run("Database repair", ["db:repair"]);
 run("Seed database", ["db:seed"]);
 console.log("\nDatabase first-run setup complete.");
