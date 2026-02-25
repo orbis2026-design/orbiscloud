@@ -5,7 +5,7 @@ import { getStoreSettings } from "@/lib/settings";
 import { prisma } from "@/lib/db";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { formatOrbs } from "@/lib/orbs";
+import { formatFiat } from "@/lib/currency";
 import { clearCartAction } from "@/app/cart/actions";
 import { ClearCartOnSuccess } from "@/components/clear-cart-on-success";
 import { createTebexCheckoutAction } from "@/app/store/actions";
@@ -62,6 +62,7 @@ export default async function CartPage({
     }),
   );
 
+  const activeCurrencyCode = jar.get("orbis_currency")?.value || store.currencyCode || "USD";
   const subtotal = lines.reduce((sum, l) => sum + (l.p ? l.p.orbsPrice * l.it.qty : 0), 0);
   const linesJson = JSON.stringify(
     lines
@@ -154,7 +155,7 @@ export default async function CartPage({
                     <div className="text-xs text-white/55">Qty: {it.qty}</div>
                   </div>
                   <div className="text-sm font-semibold">
-                    {p ? formatOrbs(p.orbsPrice * it.qty, store.currencySymbol) : "—"}
+                    {p ? formatFiat(p.orbsPrice * it.qty, activeCurrencyCode) : "—"}
                   </div>
                 </div>
               ))}
@@ -164,7 +165,7 @@ export default async function CartPage({
           <div className="flex items-center justify-between border-t border-white/10 pt-4">
             <div className="text-sm text-white/60">Subtotal</div>
             <div className="text-base font-semibold">
-              {formatOrbs(subtotal, store.currencySymbol)}
+              {formatFiat(subtotal, activeCurrencyCode)}
             </div>
           </div>
 

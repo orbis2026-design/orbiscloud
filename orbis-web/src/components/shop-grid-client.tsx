@@ -11,11 +11,11 @@ function norm(s: string) {
 
 export function ShopGridClient({
   products,
-  currencySymbol,
+  currencyCode,
   featuredKeys,
 }: {
   products: ProductRow[];
-  currencySymbol: string;
+  currencyCode: string;
   featuredKeys?: string[];
 }) {
   const [query, setQuery] = useState("");
@@ -47,7 +47,7 @@ export function ShopGridClient({
           <ProductCard
             key={p.key}
             product={p}
-            currencySymbol={currencySymbol}
+            currencyCode={currencyCode}
             featured={featuredKeys?.includes(p.key)}
           />
         ))}

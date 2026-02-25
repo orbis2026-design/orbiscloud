@@ -43,7 +43,7 @@ export default async function StoreLandingPage() {
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           {featured.slice(0, 3).map((p) => (
             <div key={p.key} className="space-y-2">
-              <ProductCard product={p} currencySymbol={store.currencySymbol} featured />
+              <ProductCard product={p} currencyCode={store.currencyCode ?? "USD"} featured />
               <SmartLink
                 href={`/store/package/${p.key}`}
                 className="inline-flex rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/80 hover:bg-white/10"

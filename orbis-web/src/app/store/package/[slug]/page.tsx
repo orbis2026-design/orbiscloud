@@ -3,7 +3,7 @@ import { auth } from "@/auth";
 import { createTebexCheckoutAction } from "@/app/store/actions";
 import { getProductByKey } from "@/lib/store";
 import { getStoreSettings } from "@/lib/settings";
-import { formatOrbs } from "@/lib/orbs";
+import { formatFiat } from "@/lib/currency";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { SmartLink } from "@/components/smart-link";
@@ -39,7 +39,7 @@ export default async function StorePackagePage({ params }: { params: Promise<{ s
             <div>
               <div className="text-xs uppercase tracking-wide text-white/50">Price</div>
               <div className="text-2xl font-semibold">
-                {formatOrbs(product.orbsPrice, store.currencySymbol)}
+                {formatFiat(product.orbsPrice, store.currencyCode ?? "USD")}
               </div>
             </div>
           </div>

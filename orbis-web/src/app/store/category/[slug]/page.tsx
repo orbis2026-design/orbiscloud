@@ -28,7 +28,7 @@ export default async function StoreCategoryPage({ params }: { params: Promise<{ 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {products.map((product) => (
           <div key={product.key} className="space-y-2">
-            <ProductCard product={product} currencySymbol={store.currencySymbol} />
+            <ProductCard product={product} currencyCode={store.currencyCode ?? "USD"} />
             <SmartLink
               href={`/store/package/${product.key}`}
               className="inline-flex rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/80 hover:bg-white/10"

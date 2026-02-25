@@ -1,6 +1,7 @@
 import { unstable_cache } from "next/cache";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { DEFAULT_FIAT_CURRENCIES } from "@/lib/currency";
 
 export type ThemeSettings = {
   brandName: string;
@@ -131,7 +132,7 @@ export async function getStoreSettings(): Promise<StoreSettings> {
     currencyCode: String(store.currencyCode ?? "USD"),
     currencyOptions: Array.isArray(store.currencyOptions)
       ? store.currencyOptions
-      : [{ code: "USD", symbol: "$", label: "USD" }],
+      : DEFAULT_FIAT_CURRENCIES,
     featuredKeys: Array.isArray(store.featuredKeys) ? store.featuredKeys : undefined,
     backgroundImageUrl: storeBackgroundImageUrl || rowBackgroundImageUrl,
     logoUrl: storeLogoUrl || rowLogoUrl,

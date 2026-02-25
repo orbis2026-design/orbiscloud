@@ -3,7 +3,7 @@ import { getStoreSettings } from "@/lib/settings";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Lore } from "@/components/lore";
-import { formatOrbs } from "@/lib/orbs";
+import { formatFiat } from "@/lib/currency";
 
 export default async function BattlePassPage() {
   const store = await getStoreSettings();
@@ -28,7 +28,7 @@ export default async function BattlePassPage() {
           <div className="grid gap-4 md:grid-cols-3">
             <div className="rounded-2xl border border-white/20 bg-black/25 p-4">
               <div className="text-xs uppercase tracking-wide text-white/60">Monthly price</div>
-              <div className="mt-2 text-3xl font-semibold">{formatOrbs(p.orbsPrice, store.currencySymbol)}</div>
+              <div className="mt-2 text-3xl font-semibold">{formatFiat(p.orbsPrice, store.currencyCode ?? "USD")}</div>
             </div>
             <div className="rounded-2xl border border-white/20 bg-black/25 p-4">
               <div className="text-xs uppercase tracking-wide text-white/60">Delivery</div>
