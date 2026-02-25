@@ -17,9 +17,11 @@ const DEFAULT_FIAT_OPTIONS: CurrencyOption[] = [
 export function CurrencySwitcher({
   options,
   fallbackCode,
+  className,
 }: {
   options: CurrencyOption[];
   fallbackCode: string;
+  className?: string;
 }) {
   const mergedOptions = useMemo(() => {
     const map = new Map(DEFAULT_FIAT_OPTIONS.map((option) => [option.code, option]));
@@ -56,7 +58,7 @@ export function CurrencySwitcher({
     <select
       value={code}
       onChange={(e) => onChange(e.target.value)}
-      className="h-9 rounded-xl border border-white/10 bg-white/5 px-2 text-sm text-white/85"
+      className={`h-9 rounded-xl border border-white/10 bg-white/5 px-2 text-sm text-white/85 ${className ?? ""}`}
       aria-label="Currency"
       title="Currency"
     >
