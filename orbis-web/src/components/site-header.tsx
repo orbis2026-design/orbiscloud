@@ -4,7 +4,6 @@ import { CartBadge } from "@/components/cart-badge";
 import { SmartLink } from "@/components/smart-link";
 import { getThemeSettings } from "@/lib/settings";
 import { ServerIpBadge } from "@/components/server-ip-badge";
-import { AccountLinkedChip } from "@/components/account-linked-chip";
 import { Header } from "@/components/Header";
 import { getStoreSettings } from "@/lib/settings";
 import { resolveSessionPrivileges } from "@/lib/session";
@@ -27,7 +26,7 @@ export async function SiteHeader() {
     <header className="sticky top-0 z-40 border-b border-white/10 bg-black/50 backdrop-blur-md">
       <div className="flex items-center justify-between gap-4 px-4 py-4 sm:px-6">
         <SmartLink href="/" className="flex min-w-0 items-center gap-3">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-white/20 bg-white/5 text-[10px] font-semibold uppercase tracking-wider text-white/60">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-white/20 text-[10px] font-semibold uppercase tracking-wider text-white/60">
             {store.logoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={store.logoUrl} alt="Store logo" className="h-full w-full object-cover" />
@@ -57,7 +56,6 @@ export async function SiteHeader() {
             options={store.currencyOptions ?? [{ code: "USD", symbol: "$", label: "USD" }]}
             fallbackCode={store.currencyCode ?? "USD"}
           />
-          <AccountLinkedChip />
           {session?.user && hasAdminAccess ? (
             <SmartLink
               href="/admin"

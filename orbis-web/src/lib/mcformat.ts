@@ -1,3 +1,5 @@
+import { createElement, type ReactNode } from "react";
+
 const COLOR_MAP: Record<string, string> = {
   "0": "text-black",
   "1": "text-blue-600",
@@ -42,20 +44,52 @@ function normalizeGradientColor(raw: string): string | null {
   return NAMED_COLOR_MAP[color] ?? null;
 }
 
-export function renderMiniMessageToHtml(input: string): string {
+export function renderMiniMessage(line: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
   const gradientRegex = /<gradient:([^:>]+):([^>]+)>([\s\S]*?)<\/gradient>/gi;
 
-  return input.replace(gradientRegex, (_full, rawFrom, rawTo, rawText) => {
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = gradientRegex.exec(line)) !== null) {
+    const [fullMatch, rawFrom, rawTo, rawText] = match;
+    const start = match.index;
+
+    if (start > cursor) {
+      nodes.push(line.slice(cursor, start));
+    }
+
     const from = normalizeGradientColor(String(rawFrom));
     const to = normalizeGradientColor(String(rawTo));
     const text = String(rawText ?? "");
 
     if (!from || !to) {
-      return text;
+      nodes.push(text);
+    } else {
+      nodes.push(
+        createElement(
+          "span",
+          {
+            key: `${start}-${from}-${to}`,
+            style: {
+              backgroundImage: `linear-gradient(to right, ${from}, ${to})`,
+              WebkitBackgroundClip: "text",
+              WebkitTextFillColor: "transparent",
+            },
+          },
+          text,
+        ),
+      );
     }
 
-    return `<span style="background-image:linear-gradient(to right, ${from}, ${to});-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;">${text}</span>`;
-  });
+    cursor = start + fullMatch.length;
+  }
+
+  if (cursor < line.length) {
+    nodes.push(line.slice(cursor));
+  }
+
+  return nodes.length ? nodes : [line];
 }
 
 export function splitMinecraftFormatting(line: string): { cls: string; text: string }[] {
@@ -70,7 +104,7 @@ export function splitMinecraftFormatting(line: string): { cls: string; text: str
 
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
-    if (ch === "§" && i + 1 < line.length) {
+    if ((ch === "§" || ch === "&") && i + 1 < line.length) {
       const code = line[i + 1]!.toLowerCase();
       flush();
       if (code === "r") cls = "text-white/80";

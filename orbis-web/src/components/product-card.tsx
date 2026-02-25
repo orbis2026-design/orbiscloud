@@ -1,15 +1,17 @@
 "use client";
 
-import React, { useMemo, useState, useTransition } from "react";
+import React, { useEffect, useMemo, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Lore } from "@/components/lore";
-import { formatOrbs } from "@/lib/orbs";
+import { formatFiat } from "@/lib/currency";
 import type { ProductRow } from "@/lib/store";
 import { addToCartAction } from "@/app/store/actions";
 import { RANKS } from "@/lib/brand";
 import { RARITY_NEON_GRADIENTS } from "@/lib/brand-gradients";
+
+const CURRENCY_KEY = "orbis.currency";
 
 const rarityBadge: Record<string, string> = {
   common: "border-indigo-300/50 bg-indigo-200/20 text-indigo-50",
@@ -22,15 +24,26 @@ const rarityBadge: Record<string, string> = {
 
 export function ProductCard({
   product,
-  currencySymbol,
+  currencyCode,
   featured,
 }: {
   product: ProductRow;
-  currencySymbol: string;
+  currencyCode: string;
   featured?: boolean;
 }) {
   const [showDetails, setShowDetails] = useState(false);
   const [pending, start] = useTransition();
+  const [activeCurrencyCode, setActiveCurrencyCode] = useState(currencyCode);
+
+  useEffect(() => {
+    const stored = window.localStorage.getItem(CURRENCY_KEY);
+    if (stored) {
+      setActiveCurrencyCode(stored);
+      return;
+    }
+
+    setActiveCurrencyCode(currencyCode);
+  }, [currencyCode]);
 
   const badgeCls = useMemo(() => rarityBadge[product.rarity] ?? rarityBadge.rare, [product.rarity]);
   const rankStyle = useMemo(() => {
@@ -90,7 +103,7 @@ export function ProductCard({
 
         <div className="mt-4 flex items-center justify-between">
           <div className="text-sm text-white/65">Price</div>
-          <div className="text-base font-semibold">{formatOrbs(product.orbsPrice, currencySymbol)}</div>
+          <div className="text-base font-semibold">{formatFiat(product.orbsPrice, activeCurrencyCode)}</div>
         </div>
 
         <div className="mt-4 flex flex-wrap gap-2">

@@ -1,10 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 type CurrencyOption = { code: string; symbol: string; label: string };
 
 const KEY = "orbis.currency";
+
+const DEFAULT_FIAT_OPTIONS: CurrencyOption[] = [
+  { code: "USD", symbol: "$", label: "USD" },
+  { code: "EUR", symbol: "€", label: "EUR" },
+  { code: "GBP", symbol: "£", label: "GBP" },
+  { code: "CAD", symbol: "CA$", label: "CAD" },
+  { code: "AUD", symbol: "A$", label: "AUD" },
+];
 
 export function CurrencySwitcher({
   options,
@@ -13,14 +21,30 @@ export function CurrencySwitcher({
   options: CurrencyOption[];
   fallbackCode: string;
 }) {
+  const mergedOptions = useMemo(() => {
+    const map = new Map(DEFAULT_FIAT_OPTIONS.map((option) => [option.code, option]));
+    for (const option of options) {
+      map.set(option.code, option);
+    }
+    return Array.from(map.values());
+  }, [options]);
+
   const [code, setCode] = useState(fallbackCode);
 
   useEffect(() => {
     const stored = window.localStorage.getItem(KEY);
-    if (stored && options.some((o) => o.code === stored)) {
+    if (stored && mergedOptions.some((option) => option.code === stored)) {
       setCode(stored);
+      return;
     }
-  }, [options]);
+
+    if (mergedOptions.some((option) => option.code === fallbackCode)) {
+      setCode(fallbackCode);
+      return;
+    }
+
+    setCode(mergedOptions[0]?.code ?? "USD");
+  }, [fallbackCode, mergedOptions]);
 
   function onChange(next: string) {
     setCode(next);
@@ -36,9 +60,9 @@ export function CurrencySwitcher({
       aria-label="Currency"
       title="Currency"
     >
-      {options.map((opt) => (
-        <option key={opt.code} value={opt.code}>
-          {opt.label}
+      {mergedOptions.map((option) => (
+        <option key={option.code} value={option.code}>
+          {option.label}
         </option>
       ))}
     </select>

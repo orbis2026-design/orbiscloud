@@ -1,4 +1,4 @@
-import { renderMiniMessageToHtml, splitMinecraftFormatting } from "@/lib/mcformat";
+import { renderMiniMessage, splitMinecraftFormatting } from "@/lib/mcformat";
 
 export function Lore({ lines }: { lines: string[] }) {
   return (
@@ -6,11 +6,9 @@ export function Lore({ lines }: { lines: string[] }) {
       {lines.map((line, idx) => {
         if (line.includes("<gradient:")) {
           return (
-            <div
-              key={idx}
-              className="break-words"
-              dangerouslySetInnerHTML={{ __html: renderMiniMessageToHtml(line) }}
-            />
+            <div key={idx} className="break-words">
+              {renderMiniMessage(line)}
+            </div>
           );
         }
 

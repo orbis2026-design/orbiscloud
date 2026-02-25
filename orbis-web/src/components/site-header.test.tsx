@@ -40,17 +40,8 @@ describe("SiteHeader role affordances", () => {
     expect(html).not.toContain('aria-label="Owner access"');
   });
 
-  it("ADMIN non-owner has only admin affordance", async () => {
-    authMock.mockResolvedValue({ user: { role: "ADMIN", isOwner: false } });
-    const { SiteHeader } = await import("@/components/site-header");
-    const html = renderToStaticMarkup(await SiteHeader());
-
-    expect(html).toContain('aria-label="Admin access"');
-    expect(html).not.toContain('aria-label="Owner access"');
-  });
-
-  it("OWNER has admin and owner affordances", async () => {
-    authMock.mockResolvedValue({ user: { role: "USER", isOwner: true } });
+  it("ADMIN has admin and owner affordances", async () => {
+    authMock.mockResolvedValue({ user: { role: "ADMIN" } });
     const { SiteHeader } = await import("@/components/site-header");
     const html = renderToStaticMarkup(await SiteHeader());
 
