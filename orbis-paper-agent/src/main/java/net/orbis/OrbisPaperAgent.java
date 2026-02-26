@@ -996,6 +996,47 @@ boolean ok = fut.get(commandTimeoutSeconds, TimeUnit.SECONDS);
         boolean maintenance = root.has("maintenance") && root.get("maintenance").getAsBoolean();
         return new AccessDecision(allowed, maintenance);
     }
+
+    public CompletableFuture<JsonObject> makeSignedApiCall(String method, String path, JsonObject payload) {
+        try {
+            byte[] bodyBytes = payload == null
+                    ? new byte[0]
+                    : gson.toJson(payload).getBytes(StandardCharsets.UTF_8);
+            URI uri = URI.create(botBaseUrl + path);
+
+            HttpRequest.Builder requestBuilder = signedRequest(method, uri, bodyBytes)
+                    .timeout(Duration.ofSeconds(8))
+                    .header("Accept", "application/json");
+
+            if (bodyBytes.length == 0) {
+                requestBuilder.method(method, HttpRequest.BodyPublishers.noBody());
+            } else {
+                requestBuilder.header("Content-Type", "application/json")
+                        .method(method, HttpRequest.BodyPublishers.ofByteArray(bodyBytes));
+            }
+
+            return http.sendAsync(requestBuilder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+                    .thenCompose(resp -> {
+                        int status = resp.statusCode();
+                        String responseBody = resp.body();
+                        if (status < 200 || status >= 300) {
+                            return CompletableFuture.failedFuture(
+                                    new IOException("HTTP " + status + " from " + path + ": " + trim(responseBody, 500))
+                            );
+                        }
+
+                        try {
+                            return CompletableFuture.completedFuture(JsonParser.parseString(responseBody).getAsJsonObject());
+                        } catch (RuntimeException parseError) {
+                            return CompletableFuture.failedFuture(
+                                    new IOException("Invalid JSON response from " + path + ": " + trim(responseBody, 500), parseError)
+                            );
+                        }
+                    });
+        } catch (Exception e) {
+            return CompletableFuture.failedFuture(e);
+        }
+    }
 // ----------------------- Signing + metrics headers -----------------------
 
     private HttpRequest.Builder signedRequest(String method, URI uri, byte[] bodyBytes) throws Exception {
