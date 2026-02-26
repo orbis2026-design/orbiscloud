@@ -47,6 +47,7 @@ Typical fix:
 cd orbis-velocity-link
 ./gradlew clean build
 ```
+Use only this canonical Java 21 module path for CI/release builds. Ignore anything under `orbis-velocity-link/archive/`.
 Deploy resulting jar into Velocity `plugins/` and configure `config.toml` with Cloud URL/key/secret.
 
 ## 5) orbis-paper-agent setup
