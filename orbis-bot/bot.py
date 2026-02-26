@@ -1776,6 +1776,11 @@ def require_scope(request: Request, needed: str) -> None:
         raise HTTPException(403, f"Insufficient scope ({needed})")
 
 
+# Minimum scope contract for economy operations.
+ECONOMY_SCOPE_READ = "economy:read"
+ECONOMY_SCOPE_WRITE = "economy:write"
+
+
 def require_server_binding(request: Request, server: str) -> None:
     allowed = getattr(request.state, "orbis_allowed_servers", set())
     if not isinstance(allowed, set):
@@ -5615,7 +5620,7 @@ class EconomyInsufficientFundsError(RuntimeError):
 
 @api.get("/api/economy/{uuid}")
 async def get_economy(request: Request, uuid: str):
-    require_scope(request, "economy:read")
+    require_scope(request, ECONOMY_SCOPE_READ)
     u = normalize_uuid(uuid)
     if not is_uuid(u):
         raise HTTPException(400, "Invalid uuid")
@@ -5628,7 +5633,7 @@ async def get_economy(request: Request, uuid: str):
 
 @api.post("/api/economy/transaction")
 async def post_economy_transaction(request: Request):
-    require_scope(request, "economy:write")
+    require_scope(request, ECONOMY_SCOPE_WRITE)
     try:
         body = await request.json()
     except Exception:
