@@ -130,3 +130,7 @@ Make sure `.env` or secret injection contains `DATABASE_URL`; production build a
 ## Owner MFA entry point
 
 If `/owner` reports `Owner step-up required`, complete MFA at `/owner/verify` and then continue to the owner panel.
+
+## Cross-service docs
+- Root docs index: `docs/DOCUMENTATION_INDEX.md`
+- Offline/cracked migration runbook: `docs/OFFLINE_MODE_MIGRATION.md`
