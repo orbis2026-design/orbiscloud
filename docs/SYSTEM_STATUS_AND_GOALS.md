@@ -25,3 +25,26 @@
 2. Add explicit deployment templates for Linux service managers.
 3. Define SLOs for link latency, action execution, and webhook acceptance.
 4. Continue decomposing Cloud monolith into modules without changing APIs.
+
+
+## Module capability snapshot
+
+### orbis-bot
+- Cloud control-plane APIs with signed auth
+- Discord automation and action queue ownership
+- Policy/maintenance/access source-of-truth
+
+### orbis-velocity-link
+- Edge gating and link UX at proxy boundary
+- Maintenance/bypass enforcement at join time
+- Social command bridge and presence updates
+
+### orbis-web
+- Commerce + admin/operator control surfaces
+- Integration broker for cloud/control calls
+- Owner step-up security model
+
+## Development-phase priority addendum
+1. Complete offline/cracked identity migration with Floodgate/Geyser parity (`docs/OFFLINE_MODE_MIGRATION.md`).
+2. Add reconnect intent/autosend behavior for linked users during backend restarts.
+3. Keep dual identity compatibility until post-migration validation is complete.

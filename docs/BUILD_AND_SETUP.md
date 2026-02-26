@@ -1,5 +1,7 @@
 # Build and Setup (Production-Oriented)
 
+> Note: the repository is currently in active development. Treat this as a hardened setup baseline and pair it with `docs/OFFLINE_MODE_MIGRATION.md` for upcoming offline/cracked migration work.
+
 ## 1) Prerequisites
 - Java 21 (Velocity + Paper plugins).
 - Python 3.11+ (orbis-bot; 3.12 recommended).
@@ -139,3 +141,10 @@ Recommended pattern:
 - Cloud: `GET /health` (returns `503` when required DB tables are not ready).
 - Velocity/Paper: startup logs free from auth/signature errors.
 - Web: load storefront/admin pages and validate API connectivity.
+
+
+## 9) Documentation and troubleshooting map
+- System capability/status scan: `docs/DOCUMENTATION_INDEX.md`
+- Architecture + gaps: `docs/SYSTEM_STATUS_AND_GOALS.md`
+- Offline/cracked migration plan: `docs/OFFLINE_MODE_MIGRATION.md`
+- Module-specific command/config guides: `orbis-bot/*`, `orbis-velocity-link/*`, `orbis-web/*`

@@ -14,6 +14,8 @@ This documentation set was refreshed to focus on production operations, failure 
 - Capability and system fit: `docs/SYSTEM_STATUS_AND_GOALS.md`
 - Configuration matrix: `docs/CONFIG_KNOBS.md`
 - Folia/Paper scheduler discipline: `docs/FOLIA_SUPPORT.md`
+- Documentation index + coverage scan: `docs/DOCUMENTATION_INDEX.md`
+- Offline-mode migration runbook (dev): `docs/OFFLINE_MODE_MIGRATION.md`
 - Operational checklist: `ROLL_OUT_CHECKLIST.md`
 
 ## Current architecture summary

@@ -33,3 +33,6 @@ ORBIS_KEYRING_JSON={"OrbisPaperAgent":{"secret":"REPLACE_WITH_RANDOM_64CHARS","s
 
 See `CONFIG.md` for key rotation and least-privilege guidance.
 
+## Cross-service docs
+- Root docs index: `docs/DOCUMENTATION_INDEX.md`
+- Offline/cracked migration runbook: `docs/OFFLINE_MODE_MIGRATION.md`
