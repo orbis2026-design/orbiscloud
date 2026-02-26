@@ -2,6 +2,7 @@ package net.orbis;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonParser;
 
 import com.google.inject.Inject;
@@ -125,6 +126,20 @@ public final class OrbisProxyLink {
     private volatile LuckPerms luckPerms;
 
     private record AccessDecision(boolean allowed, boolean maintenance) {}
+
+    private record IdentityEnvelope(
+            String networkMode,
+            String platform,
+            UUID javaUuid,
+            String floodgateUuid,
+            String xuid,
+            String username,
+            String identityKey
+    ) {}
+
+    private record LinkStatusResult(boolean linked, boolean conflict) {}
+
+    private record LinkCodeResult(String code, boolean conflict) {}
 
     private record CachedDecision(boolean allowed, boolean maintenance, long expiresAtMs) {}
 
@@ -660,15 +675,23 @@ public final class OrbisProxyLink {
             }
 
             player.sendMessage(Component.text("⏳ Checking link status...", NamedTextColor.GRAY));
-            checkLinkStatusAsync(uuid).whenComplete((linked, statusEx) -> {
+            IdentityEnvelope identity = resolveIdentityEnvelope(uuid, player.getUsername());
+            checkLinkStatusAsync(identity).whenComplete((status, statusEx) -> {
                 proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                     Optional<Player> p = proxy.getPlayer(uuid);
                     if (p.isEmpty()) return;
 
-                    if (statusEx == null && Boolean.TRUE.equals(linked)) {
+                    if (statusEx == null && status != null && status.conflict()) {
+                        p.get().sendMessage(Component.text("⚠ Link identity conflict detected for your " + platformLabel(identity) + " profile.", NamedTextColor.RED));
+                        p.get().sendMessage(Component.text("Please contact staff so this account can be linked manually.", NamedTextColor.YELLOW));
+                        return;
+                    }
+
+                    if (statusEx == null && status != null && status.linked()) {
                         maybeGrantLinkGroup(uuid);
+                        putAccessCache(uuid, true, false, accessCacheSeconds);
                         refreshAccessAsync(uuid, survivalServer, false);
-                        p.get().sendMessage(Component.text("✅ You are already linked.", NamedTextColor.GREEN));
+                        p.get().sendMessage(Component.text("✅ You are already linked on " + platformLabel(identity) + ".", NamedTextColor.GREEN));
                         if (!tryAutosendLinkedPlayer(uuid)) {
                             p.get().sendMessage(Component.text("Use ", NamedTextColor.GRAY)
                                     .append(Component.text("/survival", NamedTextColor.AQUA))
@@ -679,13 +702,25 @@ public final class OrbisProxyLink {
 
                     String ign = p.get().getUsername();
                     p.get().sendMessage(Component.text("⏳ Requesting link code...", NamedTextColor.GRAY));
-                    createLinkCodeAsync(uuid, ign).whenComplete((code, createEx) -> {
+                    createLinkCodeAsync(resolveIdentityEnvelope(uuid, ign)).whenComplete((result, createEx) -> {
                         proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                             Optional<Player> p2 = proxy.getPlayer(uuid);
                             if (p2.isEmpty()) return;
 
-                            if (createEx != null || code == null) {
+                            if (createEx != null || result == null) {
                                 p2.get().sendMessage(Component.text("⚠ Unable to reach link service. Try again later.", NamedTextColor.RED));
+                                return;
+                            }
+
+                            if (result.conflict()) {
+                                p2.get().sendMessage(Component.text("⚠ Link identity conflict detected for your " + platformLabel(identity) + " profile.", NamedTextColor.RED));
+                                p2.get().sendMessage(Component.text("Please contact staff so this account can be linked manually.", NamedTextColor.YELLOW));
+                                return;
+                            }
+
+                            String code = result.code();
+                            if (code == null || code.isBlank()) {
+                                p2.get().sendMessage(Component.text("⚠ Unable to create link code right now. Try again later.", NamedTextColor.RED));
                                 return;
                             }
 
@@ -693,6 +728,7 @@ public final class OrbisProxyLink {
                                     .append(Component.text(code, NamedTextColor.AQUA)));
                             p2.get().sendMessage(Component.text("In Discord, run: ", NamedTextColor.GRAY)
                                     .append(Component.text("/link " + code, NamedTextColor.AQUA)));
+                            p2.get().sendMessage(Component.text("This " + platformLabel(identity) + " code expires quickly and can only be used once.", NamedTextColor.GRAY));
                             p2.get().sendMessage(Component.text("You will get a confirmation here once linked.", NamedTextColor.GRAY));
 
                             startPollingForAccess(uuid);
@@ -739,11 +775,12 @@ public final class OrbisProxyLink {
 
             if (!inFlight.compareAndSet(false, true)) return;
 
-            checkLinkStatusAsync(uuid).whenComplete((linked, ex) -> {
+            String username = p.map(Player::getUsername).orElse(uuid.toString());
+            checkLinkStatusAsync(resolveIdentityEnvelope(uuid, username)).whenComplete((status, ex) -> {
                 inFlight.set(false);
 
                 if (ex != null) return;
-                if (!Boolean.TRUE.equals(linked)) return;
+                if (status == null || status.conflict() || !status.linked()) return;
 
                 proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                     Optional<Player> p2 = proxy.getPlayer(uuid);
@@ -756,6 +793,7 @@ public final class OrbisProxyLink {
 
                     // Grant LP group (best-effort)
                     maybeGrantLinkGroup(uuid);
+                    putAccessCache(uuid, true, false, accessCacheSeconds);
 
                     // Refresh access decision to pick up maintenance state.
                     refreshAccessAsync(uuid, survivalServer, false);
@@ -1003,50 +1041,63 @@ public final class OrbisProxyLink {
                 .exceptionally(ignored -> new AccessDecision(false, false));
     }
 
-    private CompletableFuture<Boolean> checkLinkStatusAsync(UUID uuid) {
-        String path = renderPath(linkStatusPathTemplate, uuid, survivalServer);
+    private CompletableFuture<LinkStatusResult> checkLinkStatusAsync(IdentityEnvelope identity) {
+        String path = renderPath(linkStatusPathTemplate, identity.javaUuid(), survivalServer);
         byte[] body = new byte[0];
 
         HttpRequest req;
         try {
-            req = signedRequest("GET", path, body).GET().build();
+            req = signedRequest("GET", path, body, identity).GET().build();
         } catch (Exception ex) {
-            return CompletableFuture.completedFuture(false);
+            return CompletableFuture.completedFuture(new LinkStatusResult(false, false));
         }
 
         return http.sendAsync(req, HttpResponse.BodyHandlers.ofString())
                 .thenApply(res -> {
-                    if (res.statusCode() != 200) return false;
+                    if (res.statusCode() == 409) return new LinkStatusResult(false, true);
+                    if (res.statusCode() != 200) return new LinkStatusResult(false, false);
                     JsonObject obj = JsonParser.parseString(res.body()).getAsJsonObject();
-                    return jsonBool(obj, "survival_access", false)
+                    boolean conflict = jsonBool(obj, "conflict", false)
+                            || "conflict".equalsIgnoreCase(jsonStr(obj, "status", ""));
+                    if (conflict) return new LinkStatusResult(false, true);
+                    boolean linked = jsonBool(obj, "survival_access", false)
                             || jsonBool(obj, "linked", false)
                             || jsonBool(obj, "allowed", false);
+                    return new LinkStatusResult(linked, false);
                 })
-                .exceptionally(ignored -> false);
+                .exceptionally(ignored -> new LinkStatusResult(false, false));
     }
 
-    private CompletableFuture<String> createLinkCodeAsync(UUID uuid, String ign) {
+    private CompletableFuture<LinkCodeResult> createLinkCodeAsync(IdentityEnvelope identity) {
         String path = linkCreatePath;
-        String json = "{\"uuid\":\"" + uuid + "\",\"ign\":\"" + escapeJson(ign) + "\"}";
+        JsonObject bodyJson = new JsonObject();
+        bodyJson.addProperty("uuid", identity.javaUuid().toString());
+        bodyJson.addProperty("ign", identity.username());
+        addIdentityEnvelope(bodyJson, identity);
+        String json = bodyJson.toString();
         byte[] body = json.getBytes(StandardCharsets.UTF_8);
 
         HttpRequest req;
         try {
-            req = signedRequest("POST", path, body)
+            req = signedRequest("POST", path, body, identity)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                     .build();
         } catch (Exception ex) {
-            return CompletableFuture.completedFuture(null);
+            return CompletableFuture.completedFuture(new LinkCodeResult(null, false));
         }
 
         return http.sendAsync(req, HttpResponse.BodyHandlers.ofString())
                 .thenApply(res -> {
-                    if (res.statusCode() != 200) return null;
+                    if (res.statusCode() == 409) return new LinkCodeResult(null, true);
+                    if (res.statusCode() != 200) return new LinkCodeResult(null, false);
                     JsonObject obj = JsonParser.parseString(res.body()).getAsJsonObject();
-                    return jsonStr(obj, "code", null);
+                    boolean conflict = jsonBool(obj, "conflict", false)
+                            || "conflict".equalsIgnoreCase(jsonStr(obj, "status", ""));
+                    if (conflict) return new LinkCodeResult(null, true);
+                    return new LinkCodeResult(jsonStr(obj, "code", null), false);
                 })
-                .exceptionally(ignored -> null);
+                .exceptionally(ignored -> new LinkCodeResult(null, false));
     }
 
 
@@ -1148,6 +1199,26 @@ public final class OrbisProxyLink {
         return p;
     }
 
+    private IdentityEnvelope resolveIdentityEnvelope(UUID javaUuid, String username) {
+        String name = (username == null || username.isBlank()) ? javaUuid.toString() : username;
+        return new IdentityEnvelope("online", "java", javaUuid, null, null, name, name.toLowerCase(Locale.ROOT));
+    }
+
+    private static String platformLabel(IdentityEnvelope identity) {
+        return "bedrock".equalsIgnoreCase(identity.platform()) ? "Bedrock" : "Java";
+    }
+
+    private void addIdentityEnvelope(JsonObject body, IdentityEnvelope identity) {
+        if (body == null || identity == null) return;
+        body.addProperty("network_mode", identity.networkMode());
+        body.addProperty("platform", identity.platform());
+        body.addProperty("java_uuid", identity.javaUuid().toString());
+        if (identity.floodgateUuid() == null) body.add("floodgate_uuid", JsonNull.INSTANCE); else body.addProperty("floodgate_uuid", identity.floodgateUuid());
+        if (identity.xuid() == null) body.add("xuid", JsonNull.INSTANCE); else body.addProperty("xuid", identity.xuid());
+        body.addProperty("username", identity.username());
+        body.addProperty("identity_key", identity.identityKey());
+    }
+
     private static String forceHttpsBaseUrl(String input) {
         if (input == null || input.isBlank()) return "https://127.0.0.1:8765";
         if (input.regionMatches(true, 0, "http://", 0, 7)) {
@@ -1166,6 +1237,10 @@ public final class OrbisProxyLink {
     // =========================
 
     private HttpRequest.Builder signedRequest(String method, String pathAndQuery, byte[] bodyBytes) throws Exception {
+        return signedRequest(method, pathAndQuery, bodyBytes, null);
+    }
+
+    private HttpRequest.Builder signedRequest(String method, String pathAndQuery, byte[] bodyBytes, IdentityEnvelope identity) throws Exception {
         String m = method.toUpperCase(Locale.ROOT);
         String nonce = UUID.randomUUID().toString();
         long ts = System.currentTimeMillis() / 1000L;
@@ -1175,13 +1250,23 @@ public final class OrbisProxyLink {
         String canon = ts + "." + nonce + "." + m + "." + pathAndQuery + "." + bodyHash;
         String sig = hmacHex(canon);
 
-        return HttpRequest.newBuilder()
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(botBaseUrl + pathAndQuery))
                 .timeout(apiTimeout)
                 .header("User-Agent", "OrbisProxyLink/1.1.7")
                 .header(HDR_TS, String.valueOf(ts))
                 .header(HDR_NONCE, nonce)
                 .header(HDR_SIG, sig);
+
+        if (identity != null) {
+            builder.header("X-Orbis-Network-Mode", identity.networkMode());
+            builder.header("X-Orbis-Platform", identity.platform());
+            builder.header("X-Orbis-Identity-Key", identity.identityKey());
+            builder.header("X-Orbis-Username", identity.username());
+            builder.header("X-Orbis-Java-UUID", identity.javaUuid().toString());
+        }
+
+        return builder;
     }
 
     private String hmacHex(String msg) throws Exception {
