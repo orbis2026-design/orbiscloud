@@ -149,7 +149,7 @@ public final class OrbisProxyLink {
     private String offlineIdentityStrategy;
     private boolean floodgateEnabled;
 
-    private String mcUuidPathTemplate;
+    private String mcLookupPathTemplate;
 
     private String friendsListPathTemplate;
     private String friendsRequestPath;
@@ -180,6 +180,18 @@ public final class OrbisProxyLink {
             String username,
             String identityKey
     ) {}
+
+    private record AccountLookupRecord(
+            String identityKey,
+            String platform,
+            String displayName,
+            UUID javaUuid,
+            UUID legacyUuid
+    ) {
+        private String choiceToken() {
+            return displayName + "#" + platform;
+        }
+    }
 
     private record CachedDecision(boolean allowed, boolean maintenance, long expiresAtMs) {}
     private record PendingJoinIntent(UUID playerUuid, String targetServer, long expiresAtMs, int retries, long nextAttemptAtMs) {}
@@ -483,7 +495,7 @@ public final class OrbisProxyLink {
             Long scs = toml.getLong("social_cache_seconds", 5L);
             socialCacheSeconds = Math.max(1, Math.min(60, scs != null ? scs.intValue() : 5));
 
-            mcUuidPathTemplate = toml.getString("mc_uuid_path_template", "/mc/uuid/{name}");
+            mcLookupPathTemplate = toml.getString("mc_lookup_path_template", "/mc/lookup/{query}");
 
             friendsListPathTemplate = toml.getString("friends_list_path_template", "/social/friends/{uuid}");
             friendsRequestPath = toml.getString("friends_request_path", "/social/friends/request");
@@ -994,49 +1006,64 @@ public final class OrbisProxyLink {
                 return;
             }
 
-            String targetName = args[1].trim();
-            if (targetName.isBlank()) {
+            String targetInput = args[1].trim();
+            if (targetInput.isBlank()) {
                 player.sendMessage(Component.text("Bad player.", NamedTextColor.RED));
                 return;
             }
 
-            // Prefer online targets (no API lookup).
-            Optional<Player> online = proxy.getPlayer(targetName);
-            CompletableFuture<UUID> targetFuture = online
-                    .map(p -> CompletableFuture.completedFuture(p.getUniqueId()))
-                    .orElseGet(() -> mcResolveUuidAsync(targetName));
-
-            targetFuture.whenComplete((targetUuid, ex) -> {
+            resolveAccountLookupCandidatesAsync(targetInput).whenComplete((matches, ex) -> {
                 proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                     if (proxy.getPlayer(self).isEmpty()) return;
-                    if (ex != null || targetUuid == null) {
+                    if (ex != null) {
                         player.sendMessage(Component.text("⚠ Unable to resolve that player.", NamedTextColor.RED));
+                        return;
+                    }
+                    AccountLookupRecord target = chooseLookupCandidate(targetInput, matches);
+                    if (target == null) {
+                        if (matches != null && matches.size() > 1) {
+                            player.sendMessage(Component.text("Multiple accounts matched. Use name#platform or exact identity_key:", NamedTextColor.YELLOW));
+                            for (AccountLookupRecord m : matches.stream().limit(5).toList()) {
+                                player.sendMessage(Component.text("• " + m.choiceToken() + " (" + m.identityKey() + ")", NamedTextColor.GRAY));
+                            }
+                        } else {
+                            player.sendMessage(Component.text("No account matched. Use exact identity_key or name#platform.", NamedTextColor.RED));
+                        }
                         return;
                     }
 
                     String path;
-                    String json;
+                    JsonObject body = new JsonObject();
 
                     switch (sub) {
                         case "add", "request" -> {
                             path = friendsRequestPath;
-                            json = "{\"from_uuid\":\"" + self + "\",\"to_uuid\":\"" + targetUuid + "\"}";
+                            body.addProperty("from_uuid", self.toString());
+                            addCanonicalTarget(body, "to", target);
                         }
                         case "accept" -> {
                             path = friendsRespondPath;
-                            json = "{\"to_uuid\":\"" + self + "\",\"from_uuid\":\"" + targetUuid + "\",\"accept\":true}";
+                            body.addProperty("to_uuid", self.toString());
+                            body.addProperty("accept", true);
+                            addCanonicalTarget(body, "from", target);
                         }
                         case "deny" -> {
                             path = friendsRespondPath;
-                            json = "{\"to_uuid\":\"" + self + "\",\"from_uuid\":\"" + targetUuid + "\",\"accept\":false}";
+                            body.addProperty("to_uuid", self.toString());
+                            body.addProperty("accept", false);
+                            addCanonicalTarget(body, "from", target);
                         }
                         case "block" -> {
                             path = friendsBlockPath;
-                            json = "{\"uuid\":\"" + self + "\",\"target_uuid\":\"" + targetUuid + "\",\"block\":true}";
+                            body.addProperty("uuid", self.toString());
+                            body.addProperty("block", true);
+                            addCanonicalTarget(body, "target", target);
                         }
                         case "unblock" -> {
                             path = friendsBlockPath;
-                            json = "{\"uuid\":\"" + self + "\",\"target_uuid\":\"" + targetUuid + "\",\"block\":false}";
+                            body.addProperty("uuid", self.toString());
+                            body.addProperty("block", false);
+                            addCanonicalTarget(body, "target", target);
                         }
                         default -> {
                             player.sendMessage(Component.text("Unknown subcommand.", NamedTextColor.RED));
@@ -1049,7 +1076,7 @@ public final class OrbisProxyLink {
                         return;
                     }
 
-                    postJsonAsync(path, json, resolveIdentityEnvelope(self, player.getUsername())).whenComplete((obj, ex2) -> {
+                    postJsonAsync(path, body.toString(), resolveIdentityEnvelope(self, player.getUsername())).whenComplete((obj, ex2) -> {
                         proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                             if (proxy.getPlayer(self).isEmpty()) return;
                             if (ex2 != null || obj == null) {
@@ -1234,21 +1261,30 @@ public final class OrbisProxyLink {
                     player.sendMessage(Component.text("Usage: /party invite <player>", NamedTextColor.RED));
                     return;
                 }
-                String targetName = args[1].trim();
-                Optional<Player> online = proxy.getPlayer(targetName);
-                CompletableFuture<UUID> targetFuture = online
-                        .map(p -> CompletableFuture.completedFuture(p.getUniqueId()))
-                        .orElseGet(() -> mcResolveUuidAsync(targetName));
-
-                targetFuture.whenComplete((targetUuid, ex) -> {
+                String targetInput = args[1].trim();
+                resolveAccountLookupCandidatesAsync(targetInput).whenComplete((matches, ex) -> {
                     proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                         if (proxy.getPlayer(self).isEmpty()) return;
-                        if (ex != null || targetUuid == null) {
+                        if (ex != null) {
                             player.sendMessage(Component.text("⚠ Unable to resolve that player.", NamedTextColor.RED));
                             return;
                         }
-                        String json = "{\"uuid\":\"" + self + "\",\"target_uuid\":\"" + targetUuid + "\"}";
-                        postJsonAsync(partyInvitePath, json, resolveIdentityEnvelope(self, player.getUsername())).whenComplete((obj, ex2) -> {
+                        AccountLookupRecord target = chooseLookupCandidate(targetInput, matches);
+                        if (target == null) {
+                            if (matches != null && matches.size() > 1) {
+                                player.sendMessage(Component.text("Multiple accounts matched. Use name#platform or exact identity_key:", NamedTextColor.YELLOW));
+                                for (AccountLookupRecord m : matches.stream().limit(5).toList()) {
+                                    player.sendMessage(Component.text("• " + m.choiceToken() + " (" + m.identityKey() + ")", NamedTextColor.GRAY));
+                                }
+                            } else {
+                                player.sendMessage(Component.text("No account matched. Use exact identity_key or name#platform.", NamedTextColor.RED));
+                            }
+                            return;
+                        }
+                        JsonObject body = new JsonObject();
+                        body.addProperty("uuid", self.toString());
+                        addCanonicalTarget(body, "target", target);
+                        postJsonAsync(partyInvitePath, body.toString(), resolveIdentityEnvelope(self, player.getUsername())).whenComplete((obj, ex2) -> {
                             proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                                 if (proxy.getPlayer(self).isEmpty()) return;
                                 if (ex2 != null || obj == null) {
@@ -1267,64 +1303,45 @@ public final class OrbisProxyLink {
 
             if (sub.equals("accept") || sub.equals("deny")) {
                 boolean accept = sub.equals("accept");
-                // If a player name is provided, try to match the invite leader by UUID.
-                CompletableFuture<UUID> leaderFuture = (args.length >= 2)
-                        ? mcResolveUuidAsync(args[1].trim())
-                        : CompletableFuture.completedFuture(null);
+                String leaderFilter = args.length >= 2 ? args[1].trim() : "";
 
-                leaderFuture.whenComplete((leaderUuid, ex) -> {
-                    final UUID resolvedLeaderUuid = (ex == null) ? leaderUuid : null;
-                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
-                        if (proxy.getPlayer(self).isEmpty()) return;
+                proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                    if (proxy.getPlayer(self).isEmpty()) return;
 
-                        socialPartyInvitesAsync(resolveIdentityEnvelope(self, player.getUsername())).whenComplete((invObj, ex2) -> {
-                            proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
-                                if (proxy.getPlayer(self).isEmpty()) return;
-                                if (ex2 != null || invObj == null) {
-                                    player.sendMessage(Component.text("⚠ Invite list unavailable.", NamedTextColor.RED));
-                                    return;
-                                }
-                                JsonArray invites = invObj.has("invites") && invObj.get("invites").isJsonArray()
-                                        ? invObj.getAsJsonArray("invites") : new JsonArray();
+                    socialPartyInvitesAsync(resolveIdentityEnvelope(self, player.getUsername())).whenComplete((invObj, ex2) -> {
+                        proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                            if (proxy.getPlayer(self).isEmpty()) return;
+                            if (ex2 != null || invObj == null) {
+                                player.sendMessage(Component.text("⚠ Invite list unavailable.", NamedTextColor.RED));
+                                return;
+                            }
+                            JsonArray invites = invObj.has("invites") && invObj.get("invites").isJsonArray()
+                                    ? invObj.getAsJsonArray("invites") : new JsonArray();
 
-                                String partyId = null;
-                                for (var el : invites) {
-                                    if (el == null || !el.isJsonObject()) continue;
-                                    JsonObject o = el.getAsJsonObject();
-                                    String pid = jsonStr(o, "party_id", "");
-                                    String l = jsonStr(o, "leader_uuid", "");
-                                    if (pid.isBlank()) continue;
-                                    if (resolvedLeaderUuid == null) { partyId = pid; break; }
-                                    try {
-                                        if (UUID.fromString(l).equals(resolvedLeaderUuid)) { partyId = pid; break; }
-                                    } catch (Exception ignored) {}
-                                }
+                            String partyId = findMatchingInvitePartyId(invites, leaderFilter, player);
+                            if (partyId == null) {
+                                return;
+                            }
 
-                                if (partyId == null) {
-                                    player.sendMessage(Component.text("No pending invites.", NamedTextColor.YELLOW));
-                                    return;
-                                }
-
-                                String json = "{\"uuid\":\"" + self + "\",\"party_id\":\"" + escapeJson(partyId) + "\",\"accept\":" + accept + "}";
-                                postJsonAsync(partyRespondPath, json, resolveIdentityEnvelope(self, player.getUsername())).whenComplete((resp, ex3) -> {
-                                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
-                                        if (proxy.getPlayer(self).isEmpty()) return;
-                                        if (ex3 != null || resp == null) {
-                                            player.sendMessage(Component.text("⚠ Party response failed.", NamedTextColor.RED));
-                                            return;
-                                        }
-                                        boolean ok = jsonBool(resp, "ok", false);
-                                        String status = jsonStr(resp, "status", ok ? (accept ? "joined" : "denied") : "failed");
-                                        player.sendMessage(Component.text((ok ? "✅ " : "⚠ ") + status, ok ? NamedTextColor.GREEN : NamedTextColor.RED));
-                                        if (accept) {
-                                            socialPartyAsync(resolveIdentityEnvelope(self, player.getUsername())).thenAccept(st -> partyCachePut(st));
-                                        }
-                                    }).schedule();
-                                });
-                            }).schedule();
-                        });
-                    }).schedule();
-                });
+                            String json = "{\"uuid\":\"" + self + "\",\"party_id\":\"" + escapeJson(partyId) + "\",\"accept\":" + accept + "}";
+                            postJsonAsync(partyRespondPath, json, resolveIdentityEnvelope(self, player.getUsername())).whenComplete((resp, ex3) -> {
+                                proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                                    if (proxy.getPlayer(self).isEmpty()) return;
+                                    if (ex3 != null || resp == null) {
+                                        player.sendMessage(Component.text("⚠ Party response failed.", NamedTextColor.RED));
+                                        return;
+                                    }
+                                    boolean ok = jsonBool(resp, "ok", false);
+                                    String status = jsonStr(resp, "status", ok ? (accept ? "joined" : "denied") : "failed");
+                                    player.sendMessage(Component.text((ok ? "✅ " : "⚠ ") + status, ok ? NamedTextColor.GREEN : NamedTextColor.RED));
+                                    if (accept) {
+                                        socialPartyAsync(resolveIdentityEnvelope(self, player.getUsername())).thenAccept(st -> partyCachePut(st));
+                                    }
+                                }).schedule();
+                            });
+                        }).schedule();
+                    });
+                }).schedule();
                 return;
             }
 
@@ -1751,18 +1768,168 @@ public final class OrbisProxyLink {
         return postJsonAsync(playerSessionPath, body.toString(), identity).thenApply(ignored -> null);
     }
 
-    private CompletableFuture<UUID> mcResolveUuidAsync(String name) {
-        if (name == null || name.isBlank() || mcUuidPathTemplate == null || mcUuidPathTemplate.isBlank()) {
-            return CompletableFuture.completedFuture(null);
+    private CompletableFuture<List<AccountLookupRecord>> resolveAccountLookupCandidatesAsync(String query) {
+        String raw = query == null ? "" : query.trim();
+        if (raw.isBlank()) {
+            return CompletableFuture.completedFuture(List.of());
         }
-        String n = name.trim();
-        String path = mcUuidPathTemplate.replace("{name}", escapePath(n));
-        return getJsonAsync(path, null).thenApply(obj -> {
-            if (obj == null) return null;
-            String u = jsonStr(obj, "uuid", "");
-            if (u.isBlank()) return null;
-            try { return UUID.fromString(u); } catch (Exception ignored) { return null; }
-        });
+        Optional<Player> online = proxy.getPlayer(raw);
+        if (online.isPresent()) {
+            Player p = online.get();
+            IdentityEnvelope identity = resolveIdentityEnvelope(p.getUniqueId(), p.getUsername());
+            return CompletableFuture.completedFuture(List.of(new AccountLookupRecord(
+                    identity.identityKey(),
+                    identity.platform(),
+                    identity.username(),
+                    identity.javaUuid(),
+                    identity.javaUuid())));
+        }
+        return lookupAccountsAsync(raw);
+    }
+
+    private AccountLookupRecord chooseLookupCandidate(String query, List<AccountLookupRecord> matches) {
+        if (matches == null || matches.isEmpty()) return null;
+        String raw = query == null ? "" : query.trim();
+        if (looksLikeSpecificIdentity(raw)) {
+            for (AccountLookupRecord match : matches) {
+                if (raw.equalsIgnoreCase(match.identityKey()) || raw.equalsIgnoreCase(match.choiceToken())) {
+                    return match;
+                }
+            }
+            return null;
+        }
+        return matches.size() == 1 ? matches.get(0) : null;
+    }
+
+    private CompletableFuture<List<AccountLookupRecord>> lookupAccountsAsync(String query) {
+        if (query == null || query.isBlank() || mcLookupPathTemplate == null || mcLookupPathTemplate.isBlank()) {
+            return CompletableFuture.completedFuture(List.of());
+        }
+        String path = mcLookupPathTemplate.replace("{query}", escapePath(query.trim()));
+        return getJsonAsync(path, null).thenApply(this::parseLookupRecords);
+    }
+
+    private List<AccountLookupRecord> parseLookupRecords(JsonObject obj) {
+        if (obj == null) return List.of();
+        JsonArray records = null;
+        if (obj.has("accounts") && obj.get("accounts").isJsonArray()) {
+            records = obj.getAsJsonArray("accounts");
+        } else if (obj.has("matches") && obj.get("matches").isJsonArray()) {
+            records = obj.getAsJsonArray("matches");
+        }
+        if (records == null) {
+            AccountLookupRecord single = parseLookupRecord(obj);
+            return single == null ? List.of() : List.of(single);
+        }
+
+        java.util.ArrayList<AccountLookupRecord> out = new java.util.ArrayList<>();
+        for (var el : records) {
+            if (el == null || !el.isJsonObject()) continue;
+            AccountLookupRecord parsed = parseLookupRecord(el.getAsJsonObject());
+            if (parsed != null) out.add(parsed);
+        }
+        return out;
+    }
+
+    private AccountLookupRecord parseLookupRecord(JsonObject obj) {
+        if (obj == null) return null;
+        String identityKey = jsonStr(obj, "identity_key", "");
+        String platform = jsonStr(obj, "platform", "");
+        String displayName = jsonStr(obj, "display_name", "");
+        if (displayName.isBlank()) {
+            displayName = jsonStr(obj, "username", "");
+        }
+        UUID javaUuid = parseUuidMaybe(jsonStr(obj, "java_uuid", ""));
+        UUID legacyUuid = parseUuidMaybe(jsonStr(obj, "legacy_uuid", ""));
+        if (legacyUuid == null) {
+            legacyUuid = parseUuidMaybe(jsonStr(obj, "uuid", ""));
+        }
+        if (identityKey.isBlank() || platform.isBlank() || displayName.isBlank()) return null;
+        return new AccountLookupRecord(identityKey, platform.toLowerCase(Locale.ROOT), displayName, javaUuid, legacyUuid);
+    }
+
+    private static UUID parseUuidMaybe(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return UUID.fromString(raw);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static boolean looksLikeSpecificIdentity(String token) {
+        return token.contains("#") || token.contains(":") || token.length() >= 24;
+    }
+
+    private void addCanonicalTarget(JsonObject body, String prefix, AccountLookupRecord target) {
+        if (body == null || prefix == null || target == null) return;
+        body.addProperty(prefix + "_identity_key", target.identityKey());
+        body.addProperty(prefix + "_platform", target.platform());
+        body.addProperty(prefix + "_display_name", target.displayName());
+        if (target.javaUuid() != null) {
+            body.addProperty(prefix + "_java_uuid", target.javaUuid().toString());
+        }
+        if (target.legacyUuid() != null) {
+            body.addProperty(prefix + "_uuid", target.legacyUuid().toString());
+        }
+    }
+
+    private String findMatchingInvitePartyId(JsonArray invites, String leaderFilter, Player player) {
+        if (invites == null || invites.isEmpty()) {
+            player.sendMessage(Component.text("No pending invites.", NamedTextColor.YELLOW));
+            return null;
+        }
+
+        if (leaderFilter == null || leaderFilter.isBlank()) {
+            JsonObject first = invites.get(0).isJsonObject() ? invites.get(0).getAsJsonObject() : null;
+            String firstParty = jsonStr(first, "party_id", "");
+            if (!firstParty.isBlank()) return firstParty;
+            player.sendMessage(Component.text("No pending invites.", NamedTextColor.YELLOW));
+            return null;
+        }
+
+        String normalized = leaderFilter.trim().toLowerCase(Locale.ROOT);
+        java.util.ArrayList<JsonObject> matches = new java.util.ArrayList<>();
+
+        for (var el : invites) {
+            if (el == null || !el.isJsonObject()) continue;
+            JsonObject invite = el.getAsJsonObject();
+            String partyId = jsonStr(invite, "party_id", "");
+            if (partyId.isBlank()) continue;
+
+            String leaderIdentity = jsonStr(invite, "leader_identity_key", "");
+            String leaderPlatform = jsonStr(invite, "leader_platform", "").toLowerCase(Locale.ROOT);
+            String leaderDisplay = jsonStr(invite, "leader_display_name", "");
+            String legacyLeaderUuid = jsonStr(invite, "leader_uuid", "");
+            String label = leaderDisplay.isBlank() ? "(unknown)" : leaderDisplay;
+            String choice = leaderPlatform.isBlank() ? label : (label + "#" + leaderPlatform);
+
+            boolean matched = normalized.equals(leaderIdentity.toLowerCase(Locale.ROOT))
+                    || normalized.equals(choice.toLowerCase(Locale.ROOT))
+                    || (!legacyLeaderUuid.isBlank() && normalized.equals(legacyLeaderUuid.toLowerCase(Locale.ROOT)));
+
+            if (matched) {
+                matches.add(invite);
+            }
+        }
+
+        if (matches.isEmpty()) {
+            player.sendMessage(Component.text("No invite matched that leader token.", NamedTextColor.RED));
+            return null;
+        }
+        if (matches.size() > 1) {
+            player.sendMessage(Component.text("Multiple invites matched. Use name#platform or exact identity key:", NamedTextColor.YELLOW));
+            for (JsonObject invite : matches.stream().limit(5).toList()) {
+                String leaderIdentity = jsonStr(invite, "leader_identity_key", "(unknown)");
+                String leaderPlatform = jsonStr(invite, "leader_platform", "").toLowerCase(Locale.ROOT);
+                String leaderDisplay = jsonStr(invite, "leader_display_name", "(unknown)");
+                String choice = leaderPlatform.isBlank() ? leaderDisplay : (leaderDisplay + "#" + leaderPlatform);
+                player.sendMessage(Component.text("• " + choice + " (" + leaderIdentity + ")", NamedTextColor.GRAY));
+            }
+            return null;
+        }
+
+        return jsonStr(matches.get(0), "party_id", "");
     }
 
     private CompletableFuture<JsonObject> socialFriendsAsync(IdentityEnvelope identity) {
