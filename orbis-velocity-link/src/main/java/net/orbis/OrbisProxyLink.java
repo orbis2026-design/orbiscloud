@@ -13,6 +13,7 @@ import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.player.ServerPreConnectEvent;
 import com.velocitypowered.api.event.player.ServerConnectedEvent;
+import com.velocitypowered.api.event.connection.PostLoginEvent;
 import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
 import com.velocitypowered.api.event.proxy.ProxyShutdownEvent;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
@@ -118,6 +119,11 @@ public final class OrbisProxyLink {
     private int accessNegativeCacheSeconds;
     private int gateMessageCooldownSeconds;
     private int apiTimeoutSeconds;
+    private boolean autoSendLinked;
+    private String autoSendTarget;
+    private int reconnectGraceSeconds;
+    private int retryBackoffMs;
+    private int maxRetries;
 
     private Duration apiTimeout;
 
@@ -176,6 +182,7 @@ public final class OrbisProxyLink {
     ) {}
 
     private record CachedDecision(boolean allowed, boolean maintenance, long expiresAtMs) {}
+    private record PendingJoinIntent(UUID playerUuid, String targetServer, long expiresAtMs, int retries, long nextAttemptAtMs) {}
 
     // UUID -> CachedDecision
     private final Map<UUID, CachedDecision> accessCache = new ConcurrentHashMap<>();
@@ -194,6 +201,10 @@ public final class OrbisProxyLink {
     // Cached CSV of configured servers (Velocity -> Orbis Cloud /status auto-detection)
     private final AtomicReference<String> cachedServersCsv = new AtomicReference<>("");
     private ScheduledTask serversRefreshTask;
+    private ScheduledTask serverAvailabilityTask;
+    private ScheduledTask pendingIntentRetryTask;
+    private final AtomicBoolean autoSendTargetAvailable = new AtomicBoolean(true);
+    private final Map<UUID, PendingJoinIntent> pendingJoinIntents = new ConcurrentHashMap<>();
 
     @Inject
     public OrbisProxyLink(ProxyServer proxy, @DataDirectory Path dataDirectory) {
@@ -238,6 +249,8 @@ public final class OrbisProxyLink {
             startActionPolling();
         }
 
+        startServerAvailabilityWatch();
+
         proxy.getConsoleCommandSource().sendMessage(Component.text("[OrbisProxyLink] Loaded v1.2.0", NamedTextColor.GREEN));
     }
 
@@ -257,17 +270,40 @@ public final class OrbisProxyLink {
             try { serversRefreshTask.cancel(); } catch (Exception ignored) {}
             serversRefreshTask = null;
         }
+
+        if (serverAvailabilityTask != null) {
+            try { serverAvailabilityTask.cancel(); } catch (Exception ignored) {}
+            serverAvailabilityTask = null;
+        }
+        if (pendingIntentRetryTask != null) {
+            try { pendingIntentRetryTask.cancel(); } catch (Exception ignored) {}
+            pendingIntentRetryTask = null;
+        }
+        pendingJoinIntents.clear();
     }
     // =========================
     // SOCIAL: presence hooks
     // =========================
     @Subscribe
     public void onServerConnected(ServerConnectedEvent event) {
+        String connectedServer = "";
+        try {
+            connectedServer = event.getServer().getServerInfo().getName();
+        } catch (Exception ignored) { }
+        if (connectedServer != null && !connectedServer.isBlank()) {
+            PendingJoinIntent pending = pendingJoinIntents.get(event.getPlayer().getUniqueId());
+            if (pending != null && connectedServer.equalsIgnoreCase(pending.targetServer())) {
+                pendingJoinIntents.remove(event.getPlayer().getUniqueId());
+            }
+        }
+
         if (!enableSocial) return;
         Player p = event.getPlayer();
-        String server = "";
+        String server = connectedServer;
         try {
-            server = event.getServer().getServerInfo().getName();
+            if (server == null || server.isBlank()) {
+                server = event.getServer().getServerInfo().getName();
+            }
         } catch (Exception ignored) { }
         if (server == null || server.isBlank()) return;
 
@@ -291,6 +327,42 @@ public final class OrbisProxyLink {
         proxy.getScheduler().buildTask(this, () ->
                 sendPlayerSessionAsync(resolveIdentityEnvelope(uuid, ign, "offline"), "", "offline")
         ).schedule();
+    }
+
+    @Subscribe
+    public void onPostLogin(PostLoginEvent event) {
+        if (!autoSendLinked) return;
+
+        Player player = event.getPlayer();
+        UUID uuid = player.getUniqueId();
+        long now = System.currentTimeMillis();
+
+        CachedDecision cached = accessCache.get(uuid);
+        if (cached != null && cached.expiresAtMs() > now && cached.allowed()) {
+            queuePendingJoinIntent(uuid, autoSendTarget, 0, now);
+            retryPendingJoinIntents();
+            return;
+        }
+
+        checkLinkStatusAsync(resolveIdentityEnvelope(uuid, player.getUsername())).whenComplete((linked, ex) -> {
+            if (ex != null || !Boolean.TRUE.equals(linked)) return;
+
+            checkAccessAsync(resolveIdentityEnvelope(uuid, player.getUsername()), autoSendTarget).whenComplete((decision, accessEx) -> {
+                if (accessEx != null || decision == null) return;
+
+                int ttl = decision.allowed() ? accessCacheSeconds : accessNegativeCacheSeconds;
+                if (decision.maintenance()) ttl = Math.min(ttl, 5);
+                putAccessCache(uuid, decision.allowed(), decision.maintenance(), ttl);
+
+                if (!decision.allowed() || decision.maintenance()) return;
+
+                proxy.getScheduler().buildTask(this, () -> {
+                    if (proxy.getPlayer(uuid).isEmpty()) return;
+                    queuePendingJoinIntent(uuid, autoSendTarget, 0, System.currentTimeMillis());
+                    retryPendingJoinIntents();
+                }).schedule();
+            });
+        });
     }
 
 
@@ -367,6 +439,11 @@ public final class OrbisProxyLink {
             gateMessageCooldownSeconds = Math.toIntExact(toml.getLong("gate_message_cooldown_seconds", 3L));
             apiTimeoutSeconds = Math.toIntExact(toml.getLong("api_timeout_seconds", 5L));
             apiTimeout = Duration.ofSeconds(Math.max(2, apiTimeoutSeconds));
+            autoSendLinked = Boolean.TRUE.equals(toml.getBoolean("auto_send_linked", true));
+            autoSendTarget = toml.getString("auto_send_target", survivalServer);
+            reconnectGraceSeconds = Math.toIntExact(toml.getLong("reconnect_grace_seconds", 90L));
+            retryBackoffMs = Math.toIntExact(toml.getLong("retry_backoff_ms", 1500L));
+            maxRetries = Math.toIntExact(toml.getLong("max_retries", 8L));
 
             accessCheckPathTemplate = toml.getString("access_check_path_template", "/access/survival/{uuid}");
             linkCreatePath = toml.getString("link_create_path", "/linkcode/create");
@@ -530,6 +607,13 @@ public final class OrbisProxyLink {
             return;
         }
 
+        if (isAutoSendTarget(targetName) && !isAutoSendTargetAvailable()) {
+            routeToHubOrDeny(event);
+            queuePendingJoinIntent(uuid, targetName, 0, now);
+            player.sendMessage(Component.text(msg("survival_down_hub", "⚠ Survival is currently restarting/unavailable. You are staying on hub for now."), NamedTextColor.YELLOW));
+            return;
+        }
+
         // No cache: route to hub (or deny) and verify asynchronously.
         routeToHubOrDeny(event);
         player.sendMessage(Component.text(msg("verifying_access", "🔎 Verifying access..."), NamedTextColor.GRAY));
@@ -588,6 +672,11 @@ public final class OrbisProxyLink {
             CachedDecision cd = accessCache.get(uuid);
             if (cd != null && cd.expiresAtMs() > now) {
                 if (cd.allowed() || (cd.maintenance() && player.hasPermission(maintenanceBypassPermission))) {
+                    if (isAutoSendTarget(survivalServer) && !isAutoSendTargetAvailable()) {
+                        queuePendingJoinIntent(uuid, survivalServer, 0, now);
+                        player.sendMessage(Component.text(msg("survival_down_hub", "⚠ Survival is currently restarting/unavailable. You are staying on hub for now."), NamedTextColor.YELLOW));
+                        return;
+                    }
                     player.createConnectionRequest(srv.get()).fireAndForget();
                     return;
                 }
@@ -1883,6 +1972,12 @@ public final class OrbisProxyLink {
                     return;
                 }
 
+                if (isAutoSendTarget(serverName) && !isAutoSendTargetAvailable()) {
+                    queuePendingJoinIntent(uuid, serverName, 0, System.currentTimeMillis());
+                    p.get().sendMessage(Component.text(msg("survival_down_hub", "⚠ Survival is currently restarting/unavailable. You are staying on hub for now."), NamedTextColor.YELLOW));
+                    return;
+                }
+
                 Optional<RegisteredServer> srv = proxy.getServer(serverName);
                 if (srv.isEmpty()) return;
 
@@ -1894,6 +1989,86 @@ public final class OrbisProxyLink {
     private void putAccessCache(UUID uuid, boolean allowed, boolean maintenance, int seconds) {
         long exp = System.currentTimeMillis() + (Math.max(1, seconds) * 1000L);
         accessCache.put(uuid, new CachedDecision(allowed, maintenance, exp));
+    }
+
+    private void startServerAvailabilityWatch() {
+        int pollSeconds = Math.max(1, Math.min(5, retryBackoffMs / 1000));
+
+        if (serverAvailabilityTask != null) {
+            try { serverAvailabilityTask.cancel(); } catch (Exception ignored) {}
+        }
+        if (pendingIntentRetryTask != null) {
+            try { pendingIntentRetryTask.cancel(); } catch (Exception ignored) {}
+        }
+
+        serverAvailabilityTask = proxy.getScheduler().buildTask(this, () ->
+                pingServerAvailabilityAsync(autoSendTarget).whenComplete((available, ex) -> {
+                    if (ex != null) return;
+                    proxy.getScheduler().buildTask(this, () -> {
+                        boolean previous = autoSendTargetAvailable.getAndSet(Boolean.TRUE.equals(available));
+                        if (!previous && Boolean.TRUE.equals(available)) {
+                            retryPendingJoinIntents();
+                        }
+                    }).schedule();
+                })
+        ).repeat(pollSeconds, TimeUnit.SECONDS).schedule();
+
+        pendingIntentRetryTask = proxy.getScheduler().buildTask(this, this::retryPendingJoinIntents)
+                .repeat(Math.max(1, pollSeconds), TimeUnit.SECONDS)
+                .schedule();
+    }
+
+    private CompletableFuture<Boolean> pingServerAvailabilityAsync(String targetServerName) {
+        Optional<RegisteredServer> srv = proxy.getServer(targetServerName);
+        if (srv.isEmpty()) return CompletableFuture.completedFuture(false);
+        return srv.get().ping().thenApply(ignored -> true).exceptionally(ignored -> false);
+    }
+
+    private boolean isAutoSendTarget(String serverName) {
+        return serverName != null && autoSendTarget != null && serverName.equalsIgnoreCase(autoSendTarget);
+    }
+
+    private boolean isAutoSendTargetAvailable() {
+        if (autoSendTarget == null || autoSendTarget.isBlank()) return false;
+        return autoSendTargetAvailable.get();
+    }
+
+    private void queuePendingJoinIntent(UUID uuid, String targetServer, int retries, long nowMs) {
+        long expiry = nowMs + (Math.max(10, reconnectGraceSeconds) * 1000L);
+        pendingJoinIntents.put(uuid, new PendingJoinIntent(uuid, targetServer, expiry, Math.max(0, retries), nowMs));
+    }
+
+    private void retryPendingJoinIntents() {
+        long now = System.currentTimeMillis();
+
+        for (PendingJoinIntent intent : pendingJoinIntents.values()) {
+            if (intent.expiresAtMs() <= now || intent.retries() >= Math.max(1, maxRetries)) {
+                pendingJoinIntents.remove(intent.playerUuid());
+                continue;
+            }
+            if (intent.nextAttemptAtMs() > now) continue;
+            if (isAutoSendTarget(intent.targetServer()) && !isAutoSendTargetAvailable()) continue;
+
+            Optional<Player> player = proxy.getPlayer(intent.playerUuid());
+            if (player.isEmpty()) {
+                pendingJoinIntents.remove(intent.playerUuid());
+                continue;
+            }
+
+            Optional<RegisteredServer> target = proxy.getServer(intent.targetServer());
+            if (target.isEmpty()) {
+                pendingJoinIntents.remove(intent.playerUuid());
+                continue;
+            }
+
+            int nextRetries = intent.retries() + 1;
+            long delay = Math.min(30_000L, Math.max(250L, retryBackoffMs) * (1L << Math.min(8, intent.retries())));
+            long nextAttempt = now + delay;
+            pendingJoinIntents.put(intent.playerUuid(), new PendingJoinIntent(intent.playerUuid(), intent.targetServer(), intent.expiresAtMs(), nextRetries, nextAttempt));
+
+            player.get().sendMessage(Component.text(msg("survival_retry_connect", "✅ Survival is back. Reconnecting you now..."), NamedTextColor.GREEN));
+            player.get().createConnectionRequest(target.get()).fireAndForget();
+        }
     }
 
     private String renderActionPollPath() {
