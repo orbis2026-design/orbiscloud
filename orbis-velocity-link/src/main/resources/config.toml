@@ -77,8 +77,8 @@ enable_social = true
 social_cache_seconds = 5
 player_session_path = "/player/session"
 
-# Simple MC lookup endpoints (Cloud)
-mc_uuid_path_template = "/mc/uuid/{name}"
+# Canonical account lookup endpoint (Cloud)
+mc_lookup_path_template = "/mc/lookup/{query}"
 
 # Friends endpoints (Cloud)
 friends_list_path_template = "/social/friends/{uuid}"
