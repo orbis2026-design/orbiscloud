@@ -4,7 +4,7 @@
 # Requests are signed with Signature v2 (anti-replay): X-Orbis-Ts / X-Orbis-Nonce / X-Orbis-Sig.
 
 # Bot API base URL (must be reachable from the Velocity machine)
-bot_base_url = "http://127.0.0.1:8765"
+bot_base_url = "https://127.0.0.1:8765"
 
 # Same secret as API_SHARED_SECRET in your bot .env
 shared_secret = "CHANGE_THIS_TO_MATCH_BOT"
@@ -15,20 +15,25 @@ key_id = "proxy"
 # Server IDs from velocity.toml
 hub_server = "lobby"
 survival_server = "survival"
+auto_send_linked = true
+auto_send_target = "survival"
+reconnect_grace_seconds = 90
+retry_backoff_ms = 1500
+max_retries = 8
 
 # Optional: gate multiple backends (future-proof). If omitted, only survival_server is gated.
 # gated_servers = ["survival", "skyblock"]
 
 # Link code polling behavior
 poll_seconds = 3
-poll_timeout_seconds = 180
+poll_timeout_seconds = 120
 
 # HTTP safety
-api_timeout_seconds = 4
+api_timeout_seconds = 5
 
 # Access decision caching (reduces API calls and avoids blocking the connect pipeline)
-access_cache_seconds = 45
-access_negative_cache_seconds = 15
+access_cache_seconds = 15
+access_negative_cache_seconds = 5
 
 # Prevent chat spam when players repeatedly attempt to join a gated server
 gate_message_cooldown_seconds = 3
@@ -62,6 +67,11 @@ maintenance_mode_path = "/maintenance/mode"
 # Permission required to use /maintenance in-game.
 maintenance_manage_permission = "orbis.maintenance.manage"
 
+# Identity envelope for all access/link/social/session API calls
+identity_mode = "canonical"
+offline_identity_strategy = "name_lower" # "name_lower" or "offline_uuid_v3"
+floodgate_enabled = true
+
 # Social (friends + parties + presence -> Cloud)
 enable_social = true
 social_cache_seconds = 5
@@ -83,3 +93,38 @@ party_create_path = "/social/party/create"
 party_invite_path = "/social/party/invite"
 party_respond_path = "/social/party/respond"
 party_leave_path = "/social/party/leave"
+
+# Message formatting
+message_prefix = "[Orbis] "
+
+[messages]
+players_only = "Players only."
+no_permission = "No permission."
+verifying_access = "🔎 Verifying access..."
+gate_maintenance = "🛠 This server is in maintenance."
+gate_maintenance_hint = "Staff only. Try again later."
+gate_link_required = "🔒 This server requires Discord linking."
+gate_link_hint = "Type /link to get your code."
+already_has_access = "✅ You already have access."
+use_survival = "Use /survival to join."
+requesting_link_code = "⏳ Requesting link code..."
+link_service_unreachable = "⚠ Unable to reach link service. Try again later."
+link_code = "🔗 Link Code: {code}"
+link_discord_cmd = "In Discord, run: /link {code}"
+link_waiting_confirm = "You will get a confirmation here once linked."
+link_timed_out = "⌛ Link timed out. Run /link again if needed."
+linked_success = "✅ Linked!"
+maintenance_not_configured = "Maintenance command is not configured."
+maintenance_request = "🛠 Maintenance {mode} → {server}"
+maintenance_failed = "⚠ Maintenance request failed."
+maintenance_status = "🛠 {server} maintenance: {state}"
+maintenance_updated = "✅ {server} maintenance is now {state}"
+survival_down_hub = "⚠ Survival is currently restarting/unavailable. You are staying on hub for now."
+survival_retry_connect = "✅ Survival is back. Reconnecting you now..."
+
+# Signed control-plane config bundle (runtime refresh)
+config_signing_key_id = "config-v1"
+config_signing_secret = "CHANGE_THIS_TO_MATCH_BOT"
+config_bundle_path_template = "/config/bundle/velocity/{server}"
+config_report_applied_path = "/config/report-applied"
+config_refresh_seconds = 60

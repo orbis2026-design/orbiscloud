@@ -15,6 +15,11 @@ key_id = "proxy"
 # Server IDs from velocity.toml
 hub_server = "lobby"
 survival_server = "survival"
+auto_send_linked = true
+auto_send_target = "survival"
+reconnect_grace_seconds = 90
+retry_backoff_ms = 1500
+max_retries = 8
 
 # Optional: gate multiple backends (future-proof). If omitted, only survival_server is gated.
 # gated_servers = ["survival", "skyblock"]
@@ -114,6 +119,8 @@ maintenance_request = "🛠 Maintenance {mode} → {server}"
 maintenance_failed = "⚠ Maintenance request failed."
 maintenance_status = "🛠 {server} maintenance: {state}"
 maintenance_updated = "✅ {server} maintenance is now {state}"
+survival_down_hub = "⚠ Survival is currently restarting/unavailable. You are staying on hub for now."
+survival_retry_connect = "✅ Survival is back. Reconnecting you now..."
 
 # Signed control-plane config bundle (runtime refresh)
 config_signing_key_id = "config-v1"
