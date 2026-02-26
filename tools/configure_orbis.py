@@ -4,8 +4,8 @@
 Creates/updates:
 - Orbis_Cloud/orbis-bot/.env
 - orbis-tebex-storefront/.env
-- orbis-velocity-link/**/config.toml (template)
-- orbis-paper-agent/**/config.yml (template)
+- orbis-velocity-link/src/main/resources/config.toml (template)
+- orbis-paper-agent/src/main/resources/config.yml (template)
 
 Safety:
 - Creates .bak backups of modified files
@@ -31,8 +31,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 CLOUD_DIR = ROOT / "Orbis_Cloud" / "orbis-bot"
 STORE_DIR = ROOT / "orbis-tebex-storefront"
-VEL_DIR = ROOT / "orbis-velocity-link"
-PAPER_DIR = ROOT / "orbis-paper-agent"
+VEL_CFG_PATH = ROOT / "orbis-velocity-link" / "src" / "main" / "resources" / "config.toml"
+PAPER_CFG_PATHS = [
+    ROOT / "orbis-paper-agent" / "src" / "main" / "resources" / "config.yml",
+    ROOT / "orbis-paper-agent" / "src" / "main" / "resources" / "config.yaml",
+]
 
 def _rand_secret(n: int = 48) -> str:
     # URL-safe, avoids quotes issues in env/json
@@ -87,15 +90,6 @@ def _patch_file(path: Path, replacements: list[tuple[str,str]]) -> None:
     if s != orig:
         _backup(path)
         path.write_text(s, encoding="utf-8")
-
-def _find_first(patterns: list[str], base: Path) -> Optional[Path]:
-    for pat in patterns:
-        hits = list(base.rglob(pat))
-        if hits:
-            # Prefer resources path if multiple
-            hits.sort(key=lambda p: (0 if "resources" in str(p) else 1, len(str(p))))
-            return hits[0]
-    return None
 
 def main() -> int:
     print("\nOrbis Interactive Configurator\n")
@@ -181,7 +175,7 @@ def main() -> int:
     _write_env(store_env, store_kv)
 
     # Patch Velocity config template
-    vel_cfg = _find_first(["config.toml"], VEL_DIR)
+    vel_cfg = VEL_CFG_PATH
     if vel_cfg:
         print(f"Patching Velocity config template: {vel_cfg}")
         reps = [
@@ -194,7 +188,7 @@ def main() -> int:
         print("Warning: could not find Velocity config.toml template.")
 
     # Patch Paper config template
-    paper_cfg = _find_first(["config.yml","config.yaml"], PAPER_DIR)
+    paper_cfg = next((path for path in PAPER_CFG_PATHS if path.exists()), None)
     if paper_cfg:
         print(f"Patching Paper Agent config template: {paper_cfg}")
         reps = [

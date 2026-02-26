@@ -1,1 +1,4 @@
 rootProject.name = 'orbis-velocity-link'
+
+// Canonical build module only (Java 21).
+// Do not include nested duplicate projects from archive/.
