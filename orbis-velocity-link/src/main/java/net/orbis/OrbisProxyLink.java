@@ -2,6 +2,7 @@ package net.orbis;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonParser;
 
 import com.google.inject.Inject;
@@ -138,6 +139,10 @@ public final class OrbisProxyLink {
     private String playerSessionPath;
     private int socialCacheSeconds;
 
+    private String identityMode;
+    private String offlineIdentityStrategy;
+    private boolean floodgateEnabled;
+
     private String mcUuidPathTemplate;
 
     private String friendsListPathTemplate;
@@ -159,6 +164,16 @@ public final class OrbisProxyLink {
     private volatile LuckPerms luckPerms;
 
     private record AccessDecision(boolean allowed, boolean maintenance) {}
+
+    private record IdentityEnvelope(
+            String networkMode,
+            String platform,
+            UUID javaUuid,
+            String floodgateUuid,
+            String xuid,
+            String username,
+            String identityKey
+    ) {}
 
     private record CachedDecision(boolean allowed, boolean maintenance, long expiresAtMs) {}
 
@@ -262,7 +277,7 @@ public final class OrbisProxyLink {
 
         // Fire-and-forget; never block the event thread
         proxy.getScheduler().buildTask(this, () ->
-                sendPlayerSessionAsync(uuid, ign, s, "online")
+                sendPlayerSessionAsync(resolveIdentityEnvelope(uuid, ign, "online"), s, "online")
         ).schedule();
     }
 
@@ -274,7 +289,7 @@ public final class OrbisProxyLink {
         final UUID uuid = p.getUniqueId();
 
         proxy.getScheduler().buildTask(this, () ->
-                sendPlayerSessionAsync(uuid, ign, "", "offline")
+                sendPlayerSessionAsync(resolveIdentityEnvelope(uuid, ign, "offline"), "", "offline")
         ).schedule();
     }
 
@@ -373,6 +388,10 @@ public final class OrbisProxyLink {
             enableSocial = Boolean.TRUE.equals(toml.getBoolean("enable_social", true));
             playerSessionPath = toml.getString("player_session_path", "/player/session");
 
+            identityMode = normalizeIdentityMode(toml.getString("identity_mode", "canonical"));
+            offlineIdentityStrategy = normalizeOfflineIdentityStrategy(toml.getString("offline_identity_strategy", "name_lower"));
+            floodgateEnabled = Boolean.TRUE.equals(toml.getBoolean("floodgate_enabled", true));
+
             messagePrefix = toml.getString("message_prefix", "[Orbis] ");
             Toml msgSection = toml.getTable("messages");
             Map<String, String> loadedMessages = new ConcurrentHashMap<>();
@@ -401,6 +420,11 @@ public final class OrbisProxyLink {
             partyRespondPath = toml.getString("party_respond_path", "/social/party/respond");
             partyLeavePath = toml.getString("party_leave_path", "/social/party/leave");
 
+            proxy.getConsoleCommandSource().sendMessage(Component.text(
+                    "[OrbisProxyLink] Identity mode active: " + identityMode
+                            + " (offline strategy=" + offlineIdentityStrategy
+                            + ", floodgate_enabled=" + floodgateEnabled + ")",
+                    NamedTextColor.GRAY));
 
             if (sharedSecret == null || sharedSecret.isBlank() || sharedSecret.contains("CHANGE_THIS")) {
                 proxy.getConsoleCommandSource().sendMessage(Component.text(
@@ -770,7 +794,7 @@ public final class OrbisProxyLink {
             String ign = player.getUsername();
             player.sendMessage(Component.text(msg("requesting_link_code", "⏳ Requesting link code..."), NamedTextColor.GRAY));
 
-            createLinkCodeAsync(uuid, ign).whenComplete((code, ex) -> {
+            createLinkCodeAsync(resolveIdentityEnvelope(uuid, ign)).whenComplete((code, ex) -> {
                 proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                     Optional<Player> p = proxy.getPlayer(uuid);
                     if (p.isEmpty()) return;
@@ -826,7 +850,7 @@ public final class OrbisProxyLink {
 
             if (sub.equals("list")) {
                 player.sendMessage(Component.text("👥 Fetching friends...", NamedTextColor.GRAY));
-                socialFriendsAsync(self).whenComplete((obj, ex) -> {
+                socialFriendsAsync(resolveIdentityEnvelope(self, player.getUsername())).whenComplete((obj, ex) -> {
                     proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                         if (proxy.getPlayer(self).isEmpty()) return;
                         if (ex != null || obj == null) {
@@ -936,7 +960,7 @@ public final class OrbisProxyLink {
                         return;
                     }
 
-                    postJsonAsync(path, json).whenComplete((obj, ex2) -> {
+                    postJsonAsync(path, json, resolveIdentityEnvelope(self, player.getUsername())).whenComplete((obj, ex2) -> {
                         proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                             if (proxy.getPlayer(self).isEmpty()) return;
                             if (ex2 != null || obj == null) {
@@ -1006,7 +1030,7 @@ public final class OrbisProxyLink {
 
             if (sub.equals("list")) {
                 player.sendMessage(Component.text("🎉 Fetching party...", NamedTextColor.GRAY));
-                socialPartyAsync(self).whenComplete((obj, ex) -> {
+                socialPartyAsync(resolveIdentityEnvelope(self, player.getUsername())).whenComplete((obj, ex) -> {
                     proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                         if (proxy.getPlayer(self).isEmpty()) return;
                         if (ex != null || obj == null) {
@@ -1051,7 +1075,7 @@ public final class OrbisProxyLink {
 
             if (sub.equals("create")) {
                 String json = "{\"uuid\":\"" + self + "\"}";
-                postJsonAsync(partyCreatePath, json).whenComplete((obj, ex) -> {
+                postJsonAsync(partyCreatePath, json, resolveIdentityEnvelope(self, player.getUsername())).whenComplete((obj, ex) -> {
                     proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                         if (proxy.getPlayer(self).isEmpty()) return;
                         if (ex != null || obj == null) {
@@ -1067,7 +1091,7 @@ public final class OrbisProxyLink {
 
             if (sub.equals("leave")) {
                 String json = "{\"uuid\":\"" + self + "\"}";
-                postJsonAsync(partyLeavePath, json).whenComplete((obj, ex) -> {
+                postJsonAsync(partyLeavePath, json, resolveIdentityEnvelope(self, player.getUsername())).whenComplete((obj, ex) -> {
                     proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                         if (proxy.getPlayer(self).isEmpty()) return;
                         if (ex != null || obj == null) {
@@ -1084,7 +1108,7 @@ public final class OrbisProxyLink {
             }
 
             if (sub.equals("warp")) {
-                socialPartyAsync(self).whenComplete((obj, ex) -> {
+                socialPartyAsync(resolveIdentityEnvelope(self, player.getUsername())).whenComplete((obj, ex) -> {
                     proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                         if (proxy.getPlayer(self).isEmpty()) return;
                         if (ex != null || obj == null) {
@@ -1135,7 +1159,7 @@ public final class OrbisProxyLink {
                             return;
                         }
                         String json = "{\"uuid\":\"" + self + "\",\"target_uuid\":\"" + targetUuid + "\"}";
-                        postJsonAsync(partyInvitePath, json).whenComplete((obj, ex2) -> {
+                        postJsonAsync(partyInvitePath, json, resolveIdentityEnvelope(self, player.getUsername())).whenComplete((obj, ex2) -> {
                             proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                                 if (proxy.getPlayer(self).isEmpty()) return;
                                 if (ex2 != null || obj == null) {
@@ -1164,7 +1188,7 @@ public final class OrbisProxyLink {
                     proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                         if (proxy.getPlayer(self).isEmpty()) return;
 
-                        socialPartyInvitesAsync(self).whenComplete((invObj, ex2) -> {
+                        socialPartyInvitesAsync(resolveIdentityEnvelope(self, player.getUsername())).whenComplete((invObj, ex2) -> {
                             proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                                 if (proxy.getPlayer(self).isEmpty()) return;
                                 if (ex2 != null || invObj == null) {
@@ -1193,7 +1217,7 @@ public final class OrbisProxyLink {
                                 }
 
                                 String json = "{\"uuid\":\"" + self + "\",\"party_id\":\"" + escapeJson(partyId) + "\",\"accept\":" + accept + "}";
-                                postJsonAsync(partyRespondPath, json).whenComplete((resp, ex3) -> {
+                                postJsonAsync(partyRespondPath, json, resolveIdentityEnvelope(self, player.getUsername())).whenComplete((resp, ex3) -> {
                                     proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                                         if (proxy.getPlayer(self).isEmpty()) return;
                                         if (ex3 != null || resp == null) {
@@ -1204,7 +1228,7 @@ public final class OrbisProxyLink {
                                         String status = jsonStr(resp, "status", ok ? (accept ? "joined" : "denied") : "failed");
                                         player.sendMessage(Component.text((ok ? "✅ " : "⚠ ") + status, ok ? NamedTextColor.GREEN : NamedTextColor.RED));
                                         if (accept) {
-                                            socialPartyAsync(self).thenAccept(st -> partyCachePut(st));
+                                            socialPartyAsync(resolveIdentityEnvelope(self, player.getUsername())).thenAccept(st -> partyCachePut(st));
                                         }
                                     }).schedule();
                                 });
@@ -1267,7 +1291,7 @@ public final class OrbisProxyLink {
                 return;
             }
 
-            socialPartyAsync(self).whenComplete((obj, ex) -> {
+            socialPartyAsync(resolveIdentityEnvelope(self, player.getUsername())).whenComplete((obj, ex) -> {
                 proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
                     if (proxy.getPlayer(self).isEmpty()) return;
                     if (ex != null || obj == null) {
@@ -1339,7 +1363,7 @@ public final class OrbisProxyLink {
 
             if (!inFlight.compareAndSet(false, true)) return;
 
-            checkLinkStatusAsync(uuid).whenComplete((linked, ex) -> {
+            checkLinkStatusAsync(resolveIdentityEnvelope(uuid, p.get().getUsername())).whenComplete((linked, ex) -> {
                 inFlight.set(false);
 
                 if (ex != null) return;
@@ -1507,7 +1531,7 @@ public final class OrbisProxyLink {
 
         HttpRequest req;
         try {
-            req = signedRequest("POST", path, body)
+            req = signedRequest("POST", path, body, null)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                     .build();
@@ -1576,11 +1600,11 @@ public final class OrbisProxyLink {
     // =========================
     // BOT API CALLS
 
-    private CompletableFuture<JsonObject> getJsonAsync(String path) {
+    private CompletableFuture<JsonObject> getJsonAsync(String path, IdentityEnvelope identity) {
         byte[] body = new byte[0];
         HttpRequest req;
         try {
-            req = signedRequest("GET", path, body).GET().build();
+            req = signedRequest("GET", path, body, identity).GET().build();
         } catch (Exception ex) {
             return CompletableFuture.completedFuture(null);
         }
@@ -1598,11 +1622,11 @@ public final class OrbisProxyLink {
                 .exceptionally(ignored -> null);
     }
 
-    private CompletableFuture<JsonObject> postJsonAsync(String path, String json) {
+    private CompletableFuture<JsonObject> postJsonAsync(String path, String json, IdentityEnvelope identity) {
         byte[] body = json.getBytes(StandardCharsets.UTF_8);
         HttpRequest req;
         try {
-            req = signedRequest("POST", path, body)
+            req = signedRequest("POST", path, body, identity)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                     .build();
@@ -1623,14 +1647,19 @@ public final class OrbisProxyLink {
                 .exceptionally(ignored -> null);
     }
 
-    private CompletableFuture<Void> sendPlayerSessionAsync(UUID uuid, String ign, String server, String state) {
+    private CompletableFuture<Void> sendPlayerSessionAsync(IdentityEnvelope identity, String server, String state) {
         if (playerSessionPath == null || playerSessionPath.isBlank()) {
             return CompletableFuture.completedFuture(null);
         }
         String s = server == null ? "" : server;
         String st = state == null ? "online" : state;
-        String json = "{\"uuid\":\"" + uuid + "\",\"ign\":\"" + escapeJson(ign) + "\",\"server\":\"" + escapeJson(s) + "\",\"state\":\"" + escapeJson(st) + "\"}";
-        return postJsonAsync(playerSessionPath, json).thenApply(ignored -> null);
+        JsonObject body = new JsonObject();
+        body.addProperty("uuid", identity.javaUuid().toString());
+        body.addProperty("ign", identity.username());
+        body.addProperty("server", s);
+        body.addProperty("state", st);
+        addIdentityEnvelope(body, identity);
+        return postJsonAsync(playerSessionPath, body.toString(), identity).thenApply(ignored -> null);
     }
 
     private CompletableFuture<UUID> mcResolveUuidAsync(String name) {
@@ -1639,7 +1668,7 @@ public final class OrbisProxyLink {
         }
         String n = name.trim();
         String path = mcUuidPathTemplate.replace("{name}", escapePath(n));
-        return getJsonAsync(path).thenApply(obj -> {
+        return getJsonAsync(path, null).thenApply(obj -> {
             if (obj == null) return null;
             String u = jsonStr(obj, "uuid", "");
             if (u.isBlank()) return null;
@@ -1647,28 +1676,28 @@ public final class OrbisProxyLink {
         });
     }
 
-    private CompletableFuture<JsonObject> socialFriendsAsync(UUID uuid) {
+    private CompletableFuture<JsonObject> socialFriendsAsync(IdentityEnvelope identity) {
         if (friendsListPathTemplate == null || friendsListPathTemplate.isBlank()) {
             return CompletableFuture.completedFuture(null);
         }
-        String path = friendsListPathTemplate.replace("{uuid}", uuid.toString());
-        return getJsonAsync(path);
+        String path = friendsListPathTemplate.replace("{uuid}", identity.javaUuid().toString());
+        return getJsonAsync(path, identity);
     }
 
-    private CompletableFuture<JsonObject> socialPartyAsync(UUID uuid) {
+    private CompletableFuture<JsonObject> socialPartyAsync(IdentityEnvelope identity) {
         if (partyStatePathTemplate == null || partyStatePathTemplate.isBlank()) {
             return CompletableFuture.completedFuture(null);
         }
-        String path = partyStatePathTemplate.replace("{uuid}", uuid.toString());
-        return getJsonAsync(path);
+        String path = partyStatePathTemplate.replace("{uuid}", identity.javaUuid().toString());
+        return getJsonAsync(path, identity);
     }
 
-    private CompletableFuture<JsonObject> socialPartyInvitesAsync(UUID uuid) {
+    private CompletableFuture<JsonObject> socialPartyInvitesAsync(IdentityEnvelope identity) {
         if (partyInvitesPathTemplate == null || partyInvitesPathTemplate.isBlank()) {
             return CompletableFuture.completedFuture(null);
         }
-        String path = partyInvitesPathTemplate.replace("{uuid}", uuid.toString());
-        return getJsonAsync(path);
+        String path = partyInvitesPathTemplate.replace("{uuid}", identity.javaUuid().toString());
+        return getJsonAsync(path, identity);
     }
 
     private CachedParty partyCacheGet(UUID uuid) {
@@ -1714,13 +1743,13 @@ public final class OrbisProxyLink {
 
     // =========================
 
-    private CompletableFuture<AccessDecision> checkAccessAsync(UUID uuid, String serverName) {
-        String path = renderPath(accessCheckPathTemplate, uuid, serverName);
+    private CompletableFuture<AccessDecision> checkAccessAsync(IdentityEnvelope identity, String serverName) {
+        String path = renderPath(accessCheckPathTemplate, identity.javaUuid(), serverName);
         byte[] body = new byte[0];
 
         HttpRequest req;
         try {
-            req = signedRequest("GET", path, body).GET().build();
+            req = signedRequest("GET", path, body, identity).GET().build();
         } catch (Exception ex) {
             return CompletableFuture.completedFuture(new AccessDecision(false, false));
         }
@@ -1738,13 +1767,13 @@ public final class OrbisProxyLink {
                 .exceptionally(ignored -> new AccessDecision(false, false));
     }
 
-    private CompletableFuture<Boolean> checkLinkStatusAsync(UUID uuid) {
-        String path = renderPath(linkStatusPathTemplate, uuid, survivalServer);
+    private CompletableFuture<Boolean> checkLinkStatusAsync(IdentityEnvelope identity) {
+        String path = renderPath(linkStatusPathTemplate, identity.javaUuid(), survivalServer);
         byte[] body = new byte[0];
 
         HttpRequest req;
         try {
-            req = signedRequest("GET", path, body).GET().build();
+            req = signedRequest("GET", path, body, identity).GET().build();
         } catch (Exception ex) {
             return CompletableFuture.completedFuture(false);
         }
@@ -1760,14 +1789,18 @@ public final class OrbisProxyLink {
                 .exceptionally(ignored -> false);
     }
 
-    private CompletableFuture<String> createLinkCodeAsync(UUID uuid, String ign) {
+    private CompletableFuture<String> createLinkCodeAsync(IdentityEnvelope identity) {
         String path = linkCreatePath;
-        String json = "{\"uuid\":\"" + uuid + "\",\"ign\":\"" + escapeJson(ign) + "\"}";
+        JsonObject bodyJson = new JsonObject();
+        bodyJson.addProperty("uuid", identity.javaUuid().toString());
+        bodyJson.addProperty("ign", identity.username());
+        addIdentityEnvelope(bodyJson, identity);
+        String json = bodyJson.toString();
         byte[] body = json.getBytes(StandardCharsets.UTF_8);
 
         HttpRequest req;
         try {
-            req = signedRequest("POST", path, body)
+            req = signedRequest("POST", path, body, identity)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                     .build();
@@ -1801,7 +1834,7 @@ public final class OrbisProxyLink {
 
         HttpRequest req;
         try {
-            req = signedRequest("POST", path, body)
+            req = signedRequest("POST", path, body, null)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                     .build();
@@ -1824,7 +1857,7 @@ public final class OrbisProxyLink {
     }
 
     private void refreshAccessAsync(UUID uuid, String serverName, boolean connectIfAllowed) {
-        checkAccessAsync(uuid, serverName).whenComplete((dec, ex) -> {
+        checkAccessAsync(resolveIdentityEnvelope(uuid, resolveUsername(uuid)), serverName).whenComplete((dec, ex) -> {
             boolean ok = ex == null && dec != null && dec.allowed();
             boolean maint = (dec != null && dec.maintenance());
 
@@ -1878,6 +1911,63 @@ public final class OrbisProxyLink {
         p = p.replace("{proxy}", "proxy");
         return p;
     }
+
+    private String resolveUsername(UUID uuid) {
+        return proxy.getPlayer(uuid).map(Player::getUsername).orElse(uuid.toString());
+    }
+
+    private IdentityEnvelope resolveIdentityEnvelope(UUID javaUuid, String username) {
+        return resolveIdentityEnvelope(javaUuid, username, "online");
+    }
+
+    private IdentityEnvelope resolveIdentityEnvelope(UUID javaUuid, String username, String networkMode) {
+        String name = (username == null || username.isBlank()) ? javaUuid.toString() : username;
+        String normalizedName = name.toLowerCase(Locale.ROOT);
+        String mode = "offline".equalsIgnoreCase(networkMode) ? "offline" : "online";
+        String identityKey;
+        if ("offline_uuid_v3".equals(offlineIdentityStrategy)) {
+            identityKey = UUID.nameUUIDFromBytes(("OfflinePlayer:" + normalizedName).getBytes(StandardCharsets.UTF_8)).toString();
+        } else {
+            identityKey = normalizedName;
+        }
+        return new IdentityEnvelope(
+                mode,
+                "java",
+                javaUuid,
+                null,
+                null,
+                name,
+                identityKey
+        );
+    }
+
+    private void addIdentityEnvelope(JsonObject body, IdentityEnvelope identity) {
+        if (body == null || identity == null) return;
+        body.addProperty("network_mode", identity.networkMode());
+        body.addProperty("platform", identity.platform());
+        body.addProperty("java_uuid", identity.javaUuid().toString());
+        if (identity.floodgateUuid() == null) body.add("floodgate_uuid", JsonNull.INSTANCE); else body.addProperty("floodgate_uuid", identity.floodgateUuid());
+        if (identity.xuid() == null) body.add("xuid", JsonNull.INSTANCE); else body.addProperty("xuid", identity.xuid());
+        body.addProperty("username", identity.username());
+        body.addProperty("identity_key", identity.identityKey());
+    }
+
+    private String normalizeIdentityMode(String raw) {
+        String mode = raw == null ? "canonical" : raw.trim().toLowerCase(Locale.ROOT);
+        if (!"canonical".equals(mode)) {
+            throw new IllegalArgumentException("identity_mode must be 'canonical' (got: " + raw + ")");
+        }
+        return mode;
+    }
+
+    private String normalizeOfflineIdentityStrategy(String raw) {
+        String strategy = raw == null ? "name_lower" : raw.trim().toLowerCase(Locale.ROOT);
+        if (!"name_lower".equals(strategy) && !"offline_uuid_v3".equals(strategy)) {
+            throw new IllegalArgumentException("offline_identity_strategy must be 'name_lower' or 'offline_uuid_v3' (got: " + raw + ")");
+        }
+        return strategy;
+    }
+
 
     // =========================
     // SIGNATURE v2
@@ -1934,6 +2024,10 @@ public final class OrbisProxyLink {
     }
 
     private HttpRequest.Builder signedRequest(String method, String pathAndQuery, byte[] bodyBytes) throws Exception {
+        return signedRequest(method, pathAndQuery, bodyBytes, null);
+    }
+
+    private HttpRequest.Builder signedRequest(String method, String pathAndQuery, byte[] bodyBytes, IdentityEnvelope identity) throws Exception {
         String m = method.toUpperCase(Locale.ROOT);
         String nonce = UUID.randomUUID().toString();
         long ts = System.currentTimeMillis() / 1000L;
@@ -1943,7 +2037,7 @@ public final class OrbisProxyLink {
         String canon = ts + "." + nonce + "." + m + "." + pathAndQuery + "." + bodyHash;
         String sig = hmacHex(canon);
 
-        return HttpRequest.newBuilder()
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(botBaseUrl + pathAndQuery))
                 .timeout(apiTimeout)
                 .header("User-Agent", "OrbisProxyLink/1.2.0")
@@ -1951,6 +2045,17 @@ public final class OrbisProxyLink {
                 .header(HDR_TS, String.valueOf(ts))
                 .header(HDR_NONCE, nonce)
                 .header(HDR_SIG, sig);
+
+        if (identity != null) {
+            builder.header("X-Orbis-Network-Mode", identity.networkMode());
+            builder.header("X-Orbis-Platform", identity.platform());
+            builder.header("X-Orbis-Java-UUID", identity.javaUuid().toString());
+            builder.header("X-Orbis-Username", identity.username());
+            builder.header("X-Orbis-Identity-Key", identity.identityKey());
+            builder.header("X-Orbis-Floodgate-UUID", identity.floodgateUuid() == null ? "" : identity.floodgateUuid());
+            builder.header("X-Orbis-XUID", identity.xuid() == null ? "" : identity.xuid());
+        }
+        return builder;
     }
 
     private String hmacHex(String msg) throws Exception {

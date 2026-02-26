@@ -62,6 +62,11 @@ maintenance_mode_path = "/maintenance/mode"
 # Permission required to use /maintenance in-game.
 maintenance_manage_permission = "orbis.maintenance.manage"
 
+# Identity envelope for all access/link/social/session API calls
+identity_mode = "canonical"
+offline_identity_strategy = "name_lower" # "name_lower" or "offline_uuid_v3"
+floodgate_enabled = true
+
 # Social (friends + parties + presence -> Cloud)
 enable_social = true
 social_cache_seconds = 5
