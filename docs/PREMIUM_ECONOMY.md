@@ -16,7 +16,7 @@ The target operating model assumes:
 **Purpose:** Authoritative accounting and state transitions for balances, grants, reversals, and refunds.
 
 **Responsibilities:**
-- Persist all monetary events in `economy_transactions` (append-only + immutable audit fields).
+- Persist all monetary events in `coinsengine_ledger_events` (append-only + immutable audit fields).
 - Enforce invariants:
   - no double-spend,
   - no negative underflow unless explicitly allowed by policy,
@@ -86,7 +86,7 @@ The target operating model assumes:
 - **Duplicate webhooks:** At-least-once safe handlers + idempotent transaction upsert.
 - **Forged requests:** HMAC/Ed25519 signatures, issuer validation, clock-skew checks.
 - **Race conditions/double apply:** DB constraints + compare-and-set status transitions.
-- **Privilege escalation:** Scoped tokens (`economy:write`, `economy:read`, `webhook:send`).
+- **Privilege escalation:** Scoped tokens (`coinsengine:transactions:write`, `coinsengine:transactions:read`, `coinsengine:webhooks:send`).
 - **Data tampering:** Append-only audit rows + immutable hash chain field (optional).
 - **Availability attacks:** Rate limiting, queue backpressure, fail-closed for purchases.
 
@@ -96,10 +96,10 @@ The target operating model assumes:
 
 ### 3.1 Authentication & Scopes
 Use short-lived service tokens (JWT/OIDC or equivalent) with explicit scopes:
-- `economy:transactions:write` — create purchase/debit/credit intent.
-- `economy:transactions:read` — query transaction status/history.
-- `economy:webhooks:receive` — receive signed webhook callbacks.
-- `economy:reconcile:run` — execute reconciliation/audit endpoints.
+- `coinsengine:transactions:write` — create purchase/debit/credit intent.
+- `coinsengine:transactions:read` — query transaction status/history.
+- `coinsengine:webhooks:receive` — receive signed webhook callbacks.
+- `coinsengine:reconcile:run` — execute reconciliation/audit endpoints.
 
 ### 3.2 Idempotency Semantics
 - `Idempotency-Key` header is **required** for all write endpoints.
@@ -109,7 +109,7 @@ Use short-lived service tokens (JWT/OIDC or equivalent) with explicit scopes:
 
 ### 3.3 Request/Response Schemas (JSON)
 
-#### `POST /v1/economy/transactions`
+#### `POST /v1/coinsengine/transactions`
 **Request:**
 ```json
 {
@@ -136,7 +136,7 @@ Use short-lived service tokens (JWT/OIDC or equivalent) with explicit scopes:
 }
 ```
 
-#### `POST /v1/economy/transactions/{transactionId}/commit`
+#### `POST /v1/coinsengine/transactions/{transactionId}/commit`
 **Request:**
 ```json
 {
@@ -154,7 +154,7 @@ Use short-lived service tokens (JWT/OIDC or equivalent) with explicit scopes:
 }
 ```
 
-#### `GET /v1/economy/transactions/{transactionId}`
+#### `GET /v1/coinsengine/transactions/{transactionId}`
 **Response (200):**
 ```json
 {
@@ -251,7 +251,7 @@ When bridge/ledger is unavailable, plugin may enter **ghost state**:
 
 ---
 
-## 6) Reconciliation & Audit using `economy_transactions`
+## 6) Reconciliation & Audit using `coinsengine_ledger_events`
 
 ### 6.1 Daily Reconciliation Jobs
 - Compare ledger totals vs provider settlement reports.
@@ -304,7 +304,7 @@ When bridge/ledger is unavailable, plugin may enter **ghost state**:
 
 ---
 
-## 8) Integration Checklist for OrbisEconomy Developer
+## 8) Integration Checklist for CoinsEngine-Integrated Plugin Developer
 
 ### 8.1 Dependency Wiring
 - Inject bridge client, ledger client, scheduler abstraction, and config POJOs via constructors.
@@ -388,3 +388,37 @@ Execute and sign off before production cutover:
    - Cross-functional sign-off (engineering, ops, security, product).
    - Explicit rollback owner and decision criteria documented.
 
+---
+
+## 11) Migration Plan for Services Still Using Legacy Economy Routes
+Before deployment, verify no upstream or downstream integration still depends on removed legacy paths/scopes. Complete the following plan for every dependent service:
+
+1. **Detect legacy dependencies**
+   - Search service configs, API clients, and runbooks for removed legacy route usage.
+   - Block deploy if any runtime path still points to deprecated economy endpoints.
+
+2. **Map old calls to CoinsEngine-native flows**
+   - Replace legacy write operations with `POST /v1/coinsengine/transactions` using idempotency keys.
+   - Replace commit/finalize calls with `POST /v1/coinsengine/transactions/{transactionId}/commit`.
+   - Replace status polling with `GET /v1/coinsengine/transactions/{transactionId}`.
+
+3. **Update auth scopes and credentials**
+   - Rotate tokens to CoinsEngine scopes only:
+     - `coinsengine:transactions:write`
+     - `coinsengine:transactions:read`
+     - `coinsengine:webhooks:receive`
+     - `coinsengine:reconcile:run`
+   - Remove any token grants tied to retired economy scopes.
+
+4. **Validate async execution behavior in plugin/runtime clients**
+   - Keep all HTTP/database calls async.
+   - Apply entitlement/world/player mutations only on Paper server thread (`async fetch -> sync apply -> async ack`).
+   - Re-test join/quit and retry paths to ensure idempotent commit handling.
+
+5. **Cutover and rollback controls**
+   - Deploy with fail-closed purchase mode enabled.
+   - Monitor 4xx/5xx, idempotency conflicts, and unapplied committed transactions.
+   - Keep rollback to previous client binary available, but preserve CoinsEngine ledger history and replay through idempotent endpoints only.
+
+6. **Deployment gate**
+   - Do not promote to production until all external services attest completion of this migration checklist.
