@@ -1165,21 +1165,6 @@ async def db_init() -> None:
     CREATE INDEX IF NOT EXISTS idx_tebex_fulfill_event
         ON tebex_fulfillments(event_id);
 
-    CREATE TABLE IF NOT EXISTS economy (
-        uuid TEXT PRIMARY KEY,
-        orbs INTEGER NOT NULL DEFAULT 0,
-        votepoints INTEGER NOT NULL DEFAULT 0,
-        updated_at INTEGER NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS economy_transactions (
-        id TEXT PRIMARY KEY,
-        uuid TEXT NOT NULL,
-        currency TEXT NOT NULL,
-        amount INTEGER NOT NULL,
-        reason TEXT,
-        created_at INTEGER NOT NULL
-    );
     """)
 
     # ----------------------------
@@ -1774,6 +1759,7 @@ def require_scope(request: Request, needed: str) -> None:
         scopes = set(scopes) if scopes else {"*"}
     if not _scope_allows(scopes, needed):
         raise HTTPException(403, f"Insufficient scope ({needed})")
+
 
 
 def require_server_binding(request: Request, server: str) -> None:
@@ -5603,6 +5589,7 @@ async def security_middleware(request: Request, call_next):
 @api.get("/health")
 async def health():
     return {"ok": True, "ts": now_ts()}
+
 
 
 @api.get("/access/{server}/{uuid}")
