@@ -22,13 +22,14 @@ This is the control plane glue between Velocity, Paper Agent, and Web.
 ## Operator security notes (scoped keys)
 Use `ORBIS_KEYRING_JSON` with one key per client and least privilege scopes.
 
-Minimum economy scope contract:
-- `economy:read` for balance reads.
-- `economy:write` for balance mutations.
+Minimum OrbisPaperAgent scope contract:
+- `agent:*` for agent control-plane actions.
+- `player:*` for player state operations.
+- `actions:*` for action queue polling/acknowledgement.
 
 Example keyring entries:
 ```env
-ORBIS_KEYRING_JSON={"OrbisPaperAgent":{"secret":"REPLACE_WITH_RANDOM_64CHARS","scopes":["agent:*","player:*","economy:read","economy:write"],"servers":["survival"]},"economy-readonly-dashboard":{"secret":"REPLACE_WITH_RANDOM_64CHARS","scopes":["economy:read"],"servers":[]}}
+ORBIS_KEYRING_JSON={"OrbisPaperAgent":{"secret":"REPLACE_WITH_RANDOM_64CHARS","scopes":["agent:*","player:*","actions:*"],"servers":["survival"]},"storefront":{"secret":"REPLACE_WITH_RANDOM_64CHARS","scopes":["storefront:*","status:read"],"servers":[]}}
 ```
 
 See `CONFIG.md` for key rotation and least-privilege guidance.
