@@ -19,20 +19,16 @@
 - `TEBEX_WEBHOOK_SECRET`.
 - `TEBEX_REQUIRE_CUSTOM_UUID=true` for storefront-controlled fulfillment.
 
-## Economy scope contract (minimum)
-- `economy:read` — read balances (`GET /api/economy/{uuid}`).
-- `economy:write` — mutate balances (`POST /api/economy/transaction`).
-
 ## `ORBIS_KEYRING_JSON` examples
 Use a dedicated key per client/integration and grant only the scopes that client needs.
 
 ```env
-ORBIS_KEYRING_JSON={"OrbisPaperAgent":{"secret":"REPLACE_WITH_RANDOM_64CHARS","scopes":["agent:*","player:*","economy:read","economy:write"],"servers":["survival"]},"economy-readonly-dashboard":{"secret":"REPLACE_WITH_RANDOM_64CHARS","scopes":["economy:read","status:read"],"servers":[]}}
+ORBIS_KEYRING_JSON={"OrbisPaperAgent":{"secret":"REPLACE_WITH_RANDOM_64CHARS","scopes":["agent:*","player:*","actions:*"],"servers":["survival"]},"storefront":{"secret":"REPLACE_WITH_RANDOM_64CHARS","scopes":["storefront:*","status:read"],"servers":[]}}
 ```
 
 ## Least-privilege recommendations
 - Avoid `*` and broad wildcards unless operationally required.
-- Prefer explicit scopes (`economy:read`, `economy:write`) over namespace wildcards for premium/economy paths.
+- Prefer explicit, service-specific scopes and avoid unnecessary namespace wildcards.
 - Use one key per service (proxy, agent, storefront, dashboards); never share keys across trust boundaries.
 - Bind agent keys to explicit `servers` where possible to reduce blast radius.
 - Keep `REQUIRE_KEY_ID=true` and `ALLOW_LEGACY_SIG=false` in production.
