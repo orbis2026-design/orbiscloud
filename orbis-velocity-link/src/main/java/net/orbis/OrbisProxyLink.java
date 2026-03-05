@@ -477,8 +477,9 @@ public final class OrbisProxyLink {
         // Player is on limbo — check if verified
         if (verifiedPlayers.contains(player.getUniqueId())) return;
 
-        // Extract the base command (without leading /)
+        // Extract the base command (Velocity strips leading / but handle defensively)
         String rawCmd = event.getCommand();
+        if (rawCmd.startsWith("/")) rawCmd = rawCmd.substring(1);
         String baseCmd = rawCmd.split("\\s+")[0].toLowerCase(Locale.ROOT);
 
         if (allowedLimboCommands != null && allowedLimboCommands.contains(baseCmd)) return;
@@ -547,7 +548,6 @@ public final class OrbisProxyLink {
     public void onDisconnect(DisconnectEvent event) {
         Player p = event.getPlayer();
         UUID uuid = p.getUniqueId();
-        String usernameLower = p.getUsername().toLowerCase(Locale.ROOT);
 
         // Clean up Phase 1/3 state
         verifiedPlayers.remove(uuid);
