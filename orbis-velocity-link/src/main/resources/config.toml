@@ -79,6 +79,24 @@ identity_mode = "canonical"
 offline_identity_strategy = "name_lower" # "name_lower" or "offline_uuid_v3"
 floodgate_enabled = true
 
+# Phase 1: PreLoginEvent cryptographic forking (hybrid auth)
+# Resolve username → auth type (premium/cracked/bedrock) via Orbis Cloud
+auth_resolve_path = "/api/auth/resolve"
+bedrock_prefix = "."
+auth_cache_ttl_seconds = 600
+
+# Phase 3: Discord 2FA challenge for cracked players
+auth_challenge_path = "/api/auth/challenge"
+auth_challenge_status_path_template = "/api/auth/challenge/status/{challenge_id}"
+challenge_poll_seconds = 3
+challenge_timeout_seconds = 300
+
+# Phase 4: Limbo command restriction
+# Server name for PicoLimbo (players here who are not verified have restricted commands)
+limbo_server = "limbo"
+# Commands allowed on limbo for unverified players (without leading /)
+allowed_limbo_commands = ["link", "discord", "survival"]
+
 # Social (friends + parties + presence -> Cloud)
 enable_social = true
 social_cache_seconds = 5
@@ -128,6 +146,28 @@ maintenance_status = "🛠 {server} maintenance: {state}"
 maintenance_updated = "✅ {server} maintenance is now {state}"
 survival_down_hub = "⚠ Survival is currently restarting/unavailable. You are staying on hub for now."
 survival_retry_connect = "✅ Survival is back. Reconnecting you now..."
+
+# Phase 1: PreLogin auth messages
+auth_service_unavailable = "Unable to verify your account. Please try again."
+auth_unknown_reject = "Unable to verify your account. Please try again later."
+
+# Phase 2: Floodgate spoof detection messages
+bedrock_spoof_kick = "Bedrock name prefix detected but you are not a Bedrock player."
+bedrock_no_floodgate = "Bedrock login is not available at this time."
+
+# Phase 3: 2FA challenge messages
+auth_challenge_pending = "🔐 Verifying your identity via Discord..."
+auth_auto_approved = "✅ Identity verified (session cached)."
+auth_challenge_sent = "🔐 A login approval request has been sent to your Discord. Please approve or deny it."
+auth_challenge_failed = "⚠ Authentication service unavailable. Please try again later."
+auth_challenge_dm_failed = "⚠ Could not send Discord DM. Make sure your DMs are open."
+auth_approved = "✅ Login approved!"
+auth_denied = "❌ Login denied by account owner."
+auth_challenge_timeout = "⌛ Login approval timed out. Please try again."
+
+# Phase 4: Limbo command restriction messages
+limbo_cmd_blocked = "🔒 You must link your account first. Use /link"
+limbo_chat_blocked = "🔒 You must link your account first. Use /link"
 
 # Signed control-plane config bundle (runtime refresh)
 config_signing_key_id = "config-v1"

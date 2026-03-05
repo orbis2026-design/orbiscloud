@@ -15,6 +15,7 @@ def toml4jVersion = '0.7.2'
 repositories {
     mavenCentral()
     maven { url 'https://repo.papermc.io/repository/maven-public/' }
+    maven { url 'https://repo.opencollab.dev/main/' }
 }
 
 dependencies {
@@ -26,6 +27,9 @@ dependencies {
 
     // Optional: LuckPerms API (proxy-level group grants). Provided at runtime by LuckPerms-Velocity
     compileOnly "net.luckperms:api:5.5"
+
+    // Optional: Floodgate API (Bedrock player detection). Provided at runtime by Floodgate-Velocity
+    compileOnly "org.geysermc.floodgate:api:2.2.3-SNAPSHOT"
 }
 
 java {

@@ -5852,6 +5852,31 @@ async def auth_challenge(request: Request):
     return {"ok": False, "status": "dm_failed", "challenge_id": challenge_id}
 
 
+@api.get("/api/auth/challenge/status/{challenge_id}")
+async def auth_challenge_status(request: Request, challenge_id: str):
+    """
+    Phase 3 – Discord 2FA Challenge: poll the status of an active login challenge.
+
+    Returns: {ok, status, challenge_id, username}
+    Status values: "pending", "approved", "denied", "not_found"
+    """
+    require_scope(request, "auth:challenge")
+    if not challenge_id or not challenge_id.strip():
+        raise HTTPException(400, "challenge_id required")
+    assert DB is not None
+    row = await db_fetchone(
+        "SELECT username, status, ip_address FROM auth_challenges WHERE challenge_id=?",
+        (challenge_id.strip(),),
+    )
+    if not row:
+        return {"ok": False, "status": "not_found", "challenge_id": challenge_id}
+    return {
+        "ok": True,
+        "status": row["status"],
+        "challenge_id": challenge_id,
+        "username": row["username"],
+    }
+
 
 @api.get("/access/{server}/{uuid}")
 async def get_access(request: Request, server: str, uuid: str):

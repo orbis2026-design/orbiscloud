@@ -10,17 +10,24 @@ import com.moandjiezana.toml.Toml;
 
 import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.command.SimpleCommand;
+import com.velocitypowered.api.event.EventTask;
+import com.velocitypowered.api.event.ResultedEvent;
 import com.velocitypowered.api.event.Subscribe;
-import com.velocitypowered.api.event.player.ServerPreConnectEvent;
-import com.velocitypowered.api.event.player.ServerConnectedEvent;
+import com.velocitypowered.api.event.command.CommandExecuteEvent;
+import com.velocitypowered.api.event.connection.DisconnectEvent;
+import com.velocitypowered.api.event.connection.LoginEvent;
 import com.velocitypowered.api.event.connection.PostLoginEvent;
+import com.velocitypowered.api.event.connection.PreLoginEvent;
+import com.velocitypowered.api.event.player.PlayerChatEvent;
+import com.velocitypowered.api.event.player.ServerConnectedEvent;
+import com.velocitypowered.api.event.player.ServerPreConnectEvent;
 import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
 import com.velocitypowered.api.event.proxy.ProxyShutdownEvent;
-import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.plugin.Plugin;
 import com.velocitypowered.api.plugin.annotation.DataDirectory;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
+import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
 import com.velocitypowered.api.scheduler.ScheduledTask;
 
@@ -156,6 +163,24 @@ public final class OrbisProxyLink {
     private String offlineIdentityStrategy;
     private boolean floodgateEnabled;
 
+    // Phase 1: PreLoginEvent auth forking
+    private String authResolvePath;
+    private String bedrockPrefix;
+    private int authCacheTtlSeconds;
+
+    // Phase 2: Floodgate spoof detection (runtime reflection)
+    private volatile boolean floodgateApiAvailable;
+
+    // Phase 3: Discord 2FA challenge for cracked players
+    private String authChallengePath;
+    private String authChallengeStatusPathTemplate;
+    private int challengePollSeconds;
+    private int challengeTimeoutSeconds;
+
+    // Phase 4: Limbo command restriction
+    private String limboServer;
+    private Set<String> allowedLimboCommands;
+
     private String mcLookupPathTemplate;
 
     private String friendsListPathTemplate;
@@ -225,6 +250,16 @@ public final class OrbisProxyLink {
     private final AtomicBoolean autoSendTargetAvailable = new AtomicBoolean(true);
     private final Map<UUID, PendingJoinIntent> pendingJoinIntents = new ConcurrentHashMap<>();
 
+    // Phase 1: auth type cache (username -> cached auth decision)
+    private record CachedAuthType(String authType, String premiumUuid, long expiresAtMs) {}
+    private final Map<String, CachedAuthType> authTypeCache = new ConcurrentHashMap<>();
+
+    // Phase 3: verified players (passed all auth) and pending challenge tracking
+    private final Set<UUID> verifiedPlayers = ConcurrentHashMap.newKeySet();
+    private record PendingChallenge(String challengeId, UUID playerUuid, String username, long createdAtMs) {}
+    private final Map<UUID, PendingChallenge> pendingChallenges = new ConcurrentHashMap<>();
+    private final Map<UUID, PollState> challengePollTasks = new ConcurrentHashMap<>();
+
     @Inject
     public OrbisProxyLink(ProxyServer proxy, @DataDirectory Path dataDirectory) {
         this.proxy = proxy;
@@ -251,6 +286,7 @@ public final class OrbisProxyLink {
 
         // Optional integrations
         hookLuckPerms();
+        hookFloodgate();
 
         refreshConfigBundleAsync();
         proxy.getScheduler()
@@ -277,9 +313,16 @@ public final class OrbisProxyLink {
     @Subscribe
     public void onProxyShutdown(ProxyShutdownEvent event) {
         for (PollState st : pollTasks.values()) {
-            try { st.task.cancel(); } catch (Exception ignored) {}
+            try { st.task().cancel(); } catch (Exception ignored) {}
         }
         pollTasks.clear();
+
+        for (PollState st : challengePollTasks.values()) {
+            try { st.task().cancel(); } catch (Exception ignored) {}
+        }
+        challengePollTasks.clear();
+        pendingChallenges.clear();
+        verifiedPlayers.clear();
 
         if (actionPollTask != null) {
             try { actionPollTask.cancel(); } catch (Exception ignored) {}
@@ -301,6 +344,170 @@ public final class OrbisProxyLink {
         }
         pendingJoinIntents.clear();
     }
+    // =========================
+    // PHASE 1: PreLoginEvent Cryptographic Forking
+    // =========================
+
+    @Subscribe
+    public EventTask onPreLogin(PreLoginEvent event) {
+        return EventTask.async(() -> {
+            String username = event.getUsername();
+            if (username == null || username.isBlank()) return;
+            String usernameLower = username.toLowerCase(Locale.ROOT);
+
+            // Check in-memory cache first
+            CachedAuthType cached = authTypeCache.get(usernameLower);
+            if (cached != null && cached.expiresAtMs() > System.currentTimeMillis()) {
+                applyAuthType(event, cached.authType());
+                return;
+            }
+
+            // Bedrock prefix check (fastest, client-side)
+            if (bedrockPrefix != null && !bedrockPrefix.isEmpty() && username.startsWith(bedrockPrefix)) {
+                long expiry = System.currentTimeMillis() + (authCacheTtlSeconds * 1000L);
+                authTypeCache.put(usernameLower, new CachedAuthType("bedrock", null, expiry));
+                event.setResult(PreLoginEvent.PreLoginComponentResult.forceOfflineMode());
+                return;
+            }
+
+            // Call bot /api/auth/resolve
+            try {
+                JsonObject body = new JsonObject();
+                body.addProperty("username", username);
+                body.addProperty("bedrock_prefix", bedrockPrefix != null ? bedrockPrefix : ".");
+                byte[] bodyBytes = body.toString().getBytes(StandardCharsets.UTF_8);
+
+                HttpRequest req = signedRequest("POST", authResolvePath, bodyBytes)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(bodyBytes))
+                        .timeout(apiTimeout)
+                        .build();
+
+                HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+
+                if (resp.statusCode() != 200) {
+                    // Fail closed: cannot verify → reject
+                    event.setResult(PreLoginEvent.PreLoginComponentResult.denied(
+                            Component.text(msg("auth_service_unavailable",
+                                    "Unable to verify your account. Please try again."), NamedTextColor.RED)));
+                    return;
+                }
+
+                JsonObject result = JsonParser.parseString(resp.body()).getAsJsonObject();
+                String authType = jsonStr(result, "auth_type", "unknown");
+                String uuid = jsonStr(result, "uuid", null);
+
+                long expiry = System.currentTimeMillis() + (authCacheTtlSeconds * 1000L);
+                authTypeCache.put(usernameLower, new CachedAuthType(authType, uuid, expiry));
+                applyAuthType(event, authType);
+
+            } catch (Exception e) {
+                // Fail closed: service unreachable → reject
+                event.setResult(PreLoginEvent.PreLoginComponentResult.denied(
+                        Component.text(msg("auth_service_unavailable",
+                                "Authentication service unavailable. Please try again."), NamedTextColor.RED)));
+            }
+        });
+    }
+
+    private void applyAuthType(PreLoginEvent event, String authType) {
+        switch (authType) {
+            case "premium" -> event.setResult(PreLoginEvent.PreLoginComponentResult.forceOnlineMode());
+            case "cracked" -> event.setResult(PreLoginEvent.PreLoginComponentResult.forceOfflineMode());
+            case "bedrock" -> event.setResult(PreLoginEvent.PreLoginComponentResult.forceOfflineMode());
+            default -> event.setResult(PreLoginEvent.PreLoginComponentResult.denied(
+                    Component.text(msg("auth_unknown_reject",
+                            "Unable to verify your account. Please try again later."), NamedTextColor.RED)));
+        }
+    }
+
+    // =========================
+    // PHASE 2: Floodgate/Bedrock Spoof Detection
+    // =========================
+
+    @Subscribe
+    public void onLogin(LoginEvent event) {
+        if (!floodgateEnabled) return;
+        if (bedrockPrefix == null || bedrockPrefix.isEmpty()) return;
+
+        Player player = event.getPlayer();
+        String username = player.getUsername();
+
+        if (!username.startsWith(bedrockPrefix)) return;
+
+        // Player has Bedrock prefix — verify via Floodgate
+        if (floodgateApiAvailable) {
+            if (!isFloodgatePlayer(player.getUniqueId())) {
+                event.setResult(ResultedEvent.ComponentResult.denied(
+                        Component.text(msg("bedrock_spoof_kick",
+                                "Bedrock name prefix detected but you are not a Bedrock player."), NamedTextColor.RED)));
+            }
+        } else {
+            // Floodgate not available — cannot verify Bedrock identity, reject Bedrock-prefix users
+            event.setResult(ResultedEvent.ComponentResult.denied(
+                    Component.text(msg("bedrock_no_floodgate",
+                            "Bedrock login is not available at this time."), NamedTextColor.RED)));
+        }
+    }
+
+    private boolean isFloodgatePlayer(UUID uuid) {
+        try {
+            Class<?> clazz = Class.forName("org.geysermc.floodgate.api.FloodgateApi");
+            Object instance = clazz.getMethod("getInstance").invoke(null);
+            return (boolean) clazz.getMethod("isFloodgatePlayer", UUID.class).invoke(instance, uuid);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // =========================
+    // PHASE 4: Limbo Command Restriction
+    // =========================
+
+    @Subscribe
+    public void onCommandExecute(CommandExecuteEvent event) {
+        if (!(event.getCommandSource() instanceof Player player)) return;
+        if (limboServer == null || limboServer.isBlank()) return;
+
+        Optional<ServerConnection> server = player.getCurrentServer();
+        if (server.isEmpty()) return;
+        String serverName = server.get().getServerInfo().getName();
+        if (!serverName.equalsIgnoreCase(limboServer)) return;
+
+        // Player is on limbo — check if verified
+        if (verifiedPlayers.contains(player.getUniqueId())) return;
+
+        // Extract the base command (Velocity strips leading / but handle defensively)
+        String rawCmd = event.getCommand();
+        if (rawCmd.startsWith("/")) rawCmd = rawCmd.substring(1);
+        String baseCmd = rawCmd.split("\\s+")[0].toLowerCase(Locale.ROOT);
+
+        if (allowedLimboCommands != null && allowedLimboCommands.contains(baseCmd)) return;
+
+        // Block the command
+        event.setResult(CommandExecuteEvent.CommandResult.denied());
+        player.sendMessage(Component.text(msg("limbo_cmd_blocked",
+                "🔒 You must link your account first. Use /link"), NamedTextColor.RED));
+    }
+
+    @Subscribe
+    public void onPlayerChat(PlayerChatEvent event) {
+        Player player = event.getPlayer();
+        if (limboServer == null || limboServer.isBlank()) return;
+
+        Optional<ServerConnection> server = player.getCurrentServer();
+        if (server.isEmpty()) return;
+        String serverName = server.get().getServerInfo().getName();
+        if (!serverName.equalsIgnoreCase(limboServer)) return;
+
+        if (verifiedPlayers.contains(player.getUniqueId())) return;
+
+        // Block chat
+        event.setResult(PlayerChatEvent.ChatResult.denied());
+        player.sendMessage(Component.text(msg("limbo_chat_blocked",
+                "🔒 You must link your account first. Use /link"), NamedTextColor.RED));
+    }
+
     // =========================
     // SOCIAL: presence hooks
     // =========================
@@ -339,10 +546,19 @@ public final class OrbisProxyLink {
 
     @Subscribe
     public void onDisconnect(DisconnectEvent event) {
-        if (!enableSocial) return;
         Player p = event.getPlayer();
+        UUID uuid = p.getUniqueId();
+
+        // Clean up Phase 1/3 state
+        verifiedPlayers.remove(uuid);
+        pendingChallenges.remove(uuid);
+        PollState challengePoll = challengePollTasks.remove(uuid);
+        if (challengePoll != null) {
+            try { challengePoll.task().cancel(); } catch (Exception ignored) {}
+        }
+
+        if (!enableSocial) return;
         final String ign = p.getUsername();
-        final UUID uuid = p.getUniqueId();
 
         proxy.getScheduler().buildTask(this, () ->
                 sendPlayerSessionAsync(resolveIdentityEnvelope(uuid, ign, "offline"), "", "offline")
@@ -351,10 +567,27 @@ public final class OrbisProxyLink {
 
     @Subscribe
     public void onPostLogin(PostLoginEvent event) {
-        if (!autoSendLinked) return;
-
         Player player = event.getPlayer();
         UUID uuid = player.getUniqueId();
+        String username = player.getUsername();
+
+        // Phase 1/3: determine auth type and handle accordingly
+        CachedAuthType authType = authTypeCache.get(username.toLowerCase(Locale.ROOT));
+        String type = (authType != null) ? authType.authType() : "unknown";
+
+        if ("premium".equals(type) || "bedrock".equals(type)) {
+            // Premium and Bedrock players are automatically verified
+            verifiedPlayers.add(uuid);
+        } else if ("cracked".equals(type)) {
+            // Cracked player — check if linked, then start 2FA challenge
+            proxy.getScheduler().buildTask(this, () -> {
+                if (proxy.getPlayer(uuid).isEmpty()) return;
+                startCrackedAuthFlow(uuid, username);
+            }).delay(500, TimeUnit.MILLISECONDS).schedule();
+            return; // Skip auto-send; handled by challenge flow
+        }
+
+        if (!autoSendLinked) return;
 
         // Delay auto-send to let the initial server connection fully establish
         proxy.getScheduler().buildTask(this, () -> {
@@ -388,6 +621,179 @@ public final class OrbisProxyLink {
                 });
             });
         }).delay(autoSendDelayMs, TimeUnit.MILLISECONDS).schedule();
+    }
+
+    // =========================
+    // PHASE 3: Cracked Player Auth Challenge Flow
+    // =========================
+
+    private void startCrackedAuthFlow(UUID uuid, String username) {
+        // First check if the player is linked
+        checkLinkStatusAsync(resolveIdentityEnvelope(uuid, username)).whenComplete((linked, ex) -> {
+            proxy.getScheduler().buildTask(this, () -> {
+                if (proxy.getPlayer(uuid).isEmpty()) return;
+
+                if (ex != null || !Boolean.TRUE.equals(linked)) {
+                    // Not linked — player stays on limbo/hub, can use /link
+                    return;
+                }
+
+                // Linked cracked player — initiate 2FA challenge
+                initiateChallengeAsync(uuid, username);
+            }).schedule();
+        });
+    }
+
+    private void initiateChallengeAsync(UUID uuid, String username) {
+        Optional<Player> playerOpt = proxy.getPlayer(uuid);
+        if (playerOpt.isEmpty()) return;
+        Player player = playerOpt.get();
+
+        String challengeId = UUID.randomUUID().toString();
+        String ipAddress = "";
+        try {
+            var addr = player.getRemoteAddress();
+            if (addr != null) {
+                ipAddress = addr.getAddress().getHostAddress();
+            }
+        } catch (Exception ignored) {}
+
+        player.sendMessage(Component.text(msg("auth_challenge_pending",
+                "🔐 Verifying your identity via Discord..."), NamedTextColor.GOLD));
+
+        JsonObject body = new JsonObject();
+        body.addProperty("username", username);
+        body.addProperty("ip_address", ipAddress);
+        body.addProperty("challenge_id", challengeId);
+        String json = body.toString();
+
+        final String finalChallengeId = challengeId;
+
+        postJsonAsync(authChallengePath, json, resolveIdentityEnvelope(uuid, username)).whenComplete((result, ex) -> {
+            proxy.getScheduler().buildTask(this, () -> {
+                if (proxy.getPlayer(uuid).isEmpty()) return;
+                Player p = proxy.getPlayer(uuid).get();
+
+                if (ex != null || result == null) {
+                    p.sendMessage(Component.text(msg("auth_challenge_failed",
+                            "⚠ Authentication service unavailable. Please try again later."), NamedTextColor.RED));
+                    return;
+                }
+
+                String status = jsonStr(result, "status", "");
+
+                if ("auto_approved".equals(status)) {
+                    // IP session cached — player is verified
+                    verifiedPlayers.add(uuid);
+                    p.sendMessage(Component.text(msg("auth_auto_approved",
+                            "✅ Identity verified (session cached)."), NamedTextColor.GREEN));
+                    // Auto-send to survival if enabled
+                    if (autoSendLinked) {
+                        refreshAccessAsync(uuid, autoSendTarget, true);
+                    }
+                    return;
+                }
+
+                if ("challenge_sent".equals(status)) {
+                    // Challenge sent — hold in limbo, poll for status
+                    pendingChallenges.put(uuid, new PendingChallenge(finalChallengeId, uuid, username, System.currentTimeMillis()));
+                    p.sendMessage(Component.text(msg("auth_challenge_sent",
+                            "🔐 A login approval request has been sent to your Discord. Please approve or deny it."), NamedTextColor.GOLD));
+                    startChallengePolling(uuid, finalChallengeId);
+                    return;
+                }
+
+                if ("not_linked".equals(status)) {
+                    // Not actually linked — let them use /link
+                    return;
+                }
+
+                // dm_failed or other
+                p.sendMessage(Component.text(msg("auth_challenge_dm_failed",
+                        "⚠ Could not send Discord DM. Make sure your DMs are open."), NamedTextColor.RED));
+
+            }).schedule();
+        });
+    }
+
+    private void startChallengePolling(UUID uuid, String challengeId) {
+        // Cancel old challenge poll if exists
+        PollState old = challengePollTasks.remove(uuid);
+        if (old != null) {
+            try { old.task().cancel(); } catch (Exception ignored) {}
+        }
+
+        long start = System.currentTimeMillis();
+        AtomicBoolean inFlight = new AtomicBoolean(false);
+
+        ScheduledTask task = proxy.getScheduler().buildTask(this, () -> {
+            Optional<Player> p = proxy.getPlayer(uuid);
+            if (p.isEmpty()) {
+                PollState st = challengePollTasks.remove(uuid);
+                if (st != null) { try { st.task().cancel(); } catch (Exception ignored) {} }
+                pendingChallenges.remove(uuid);
+                return;
+            }
+
+            long elapsedSec = (System.currentTimeMillis() - start) / 1000L;
+            if (elapsedSec >= challengeTimeoutSeconds) {
+                PollState st = challengePollTasks.remove(uuid);
+                if (st != null) { try { st.task().cancel(); } catch (Exception ignored) {} }
+                pendingChallenges.remove(uuid);
+                p.get().disconnect(Component.text(msg("auth_challenge_timeout",
+                        "⌛ Login approval timed out. Please try again."), NamedTextColor.RED));
+                return;
+            }
+
+            if (!inFlight.compareAndSet(false, true)) return;
+
+            checkChallengeStatusAsync(challengeId).whenComplete((status, ex) -> {
+                inFlight.set(false);
+                if (ex != null || status == null) return;
+
+                proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                    Optional<Player> p2 = proxy.getPlayer(uuid);
+                    if (p2.isEmpty()) {
+                        PollState st = challengePollTasks.remove(uuid);
+                        if (st != null) { try { st.task().cancel(); } catch (Exception ignored) {} }
+                        pendingChallenges.remove(uuid);
+                        return;
+                    }
+
+                    if ("approved".equals(status)) {
+                        PollState st = challengePollTasks.remove(uuid);
+                        if (st != null) { try { st.task().cancel(); } catch (Exception ignored) {} }
+                        pendingChallenges.remove(uuid);
+                        verifiedPlayers.add(uuid);
+                        p2.get().sendMessage(Component.text(msg("auth_approved",
+                                "✅ Login approved!"), NamedTextColor.GREEN));
+                        if (autoSendLinked) {
+                            refreshAccessAsync(uuid, autoSendTarget, true);
+                        }
+                    } else if ("denied".equals(status)) {
+                        PollState st = challengePollTasks.remove(uuid);
+                        if (st != null) { try { st.task().cancel(); } catch (Exception ignored) {} }
+                        pendingChallenges.remove(uuid);
+                        p2.get().disconnect(Component.text(msg("auth_denied",
+                                "❌ Login denied by account owner."), NamedTextColor.RED));
+                    }
+                    // "pending" — continue polling
+                }).schedule();
+            });
+        }).repeat(Math.max(1, challengePollSeconds), TimeUnit.SECONDS).schedule();
+
+        challengePollTasks.put(uuid, new PollState(task, inFlight, start));
+    }
+
+    private CompletableFuture<String> checkChallengeStatusAsync(String challengeId) {
+        if (authChallengeStatusPathTemplate == null || authChallengeStatusPathTemplate.isBlank()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        String path = authChallengeStatusPathTemplate.replace("{challenge_id}", escapePath(challengeId));
+        return getJsonAsync(path, null).thenApply(obj -> {
+            if (obj == null) return null;
+            return jsonStr(obj, "status", null);
+        });
     }
 
 
@@ -496,6 +902,30 @@ public final class OrbisProxyLink {
             offlineIdentityStrategy = normalizeOfflineIdentityStrategy(toml.getString("offline_identity_strategy", "name_lower"));
             floodgateEnabled = Boolean.TRUE.equals(toml.getBoolean("floodgate_enabled", true));
 
+            // Phase 1: PreLogin auth forking
+            authResolvePath = toml.getString("auth_resolve_path", "/api/auth/resolve");
+            bedrockPrefix = toml.getString("bedrock_prefix", ".");
+            authCacheTtlSeconds = Math.toIntExact(toml.getLong("auth_cache_ttl_seconds", 600L));
+
+            // Phase 3: 2FA challenge
+            authChallengePath = toml.getString("auth_challenge_path", "/api/auth/challenge");
+            authChallengeStatusPathTemplate = toml.getString("auth_challenge_status_path_template", "/api/auth/challenge/status/{challenge_id}");
+            challengePollSeconds = Math.toIntExact(toml.getLong("challenge_poll_seconds", 3L));
+            challengeTimeoutSeconds = Math.toIntExact(toml.getLong("challenge_timeout_seconds", 300L));
+
+            // Phase 4: Limbo command restriction
+            limboServer = toml.getString("limbo_server", "limbo");
+            List<String> allowedCmds = toml.getList("allowed_limbo_commands");
+            if (allowedCmds != null && !allowedCmds.isEmpty()) {
+                Set<String> cmds = new HashSet<>();
+                for (String c : allowedCmds) {
+                    if (c != null && !c.isBlank()) cmds.add(c.trim().toLowerCase(Locale.ROOT));
+                }
+                allowedLimboCommands = Set.copyOf(cmds);
+            } else {
+                allowedLimboCommands = Set.of("link", "discord", "survival");
+            }
+
             messagePrefix = toml.getString("message_prefix", "[Orbis] ");
             Toml msgSection = toml.getTable("messages");
             Map<String, String> loadedMessages = new ConcurrentHashMap<>();
@@ -559,6 +989,25 @@ public final class OrbisProxyLink {
             luckPerms = null;
             proxy.getConsoleCommandSource().sendMessage(Component.text(
                     "[OrbisProxyLink] WARNING: link_grant_group is set but LuckPerms was not found on Velocity.",
+                    NamedTextColor.YELLOW));
+        }
+    }
+
+    private void hookFloodgate() {
+        if (!floodgateEnabled) {
+            floodgateApiAvailable = false;
+            return;
+        }
+        try {
+            Class.forName("org.geysermc.floodgate.api.FloodgateApi");
+            floodgateApiAvailable = true;
+            proxy.getConsoleCommandSource().sendMessage(Component.text(
+                    "[OrbisProxyLink] FloodgateApi detected. Bedrock spoof detection active.",
+                    NamedTextColor.GRAY));
+        } catch (ClassNotFoundException e) {
+            floodgateApiAvailable = false;
+            proxy.getConsoleCommandSource().sendMessage(Component.text(
+                    "[OrbisProxyLink] WARNING: floodgate_enabled=true but Floodgate API not found. Bedrock-prefix logins will be rejected.",
                     NamedTextColor.YELLOW));
         }
     }
@@ -1498,7 +1947,7 @@ public final class OrbisProxyLink {
         // Cancel old poll task if exists.
         PollState old = pollTasks.remove(uuid);
         if (old != null) {
-            try { old.task.cancel(); } catch (Exception ignored) {}
+            try { old.task().cancel(); } catch (Exception ignored) {}
         }
 
         long start = System.currentTimeMillis();
@@ -1509,7 +1958,7 @@ public final class OrbisProxyLink {
             if (p.isEmpty()) {
                 PollState st = pollTasks.remove(uuid);
                 if (st != null) {
-                    try { st.task.cancel(); } catch (Exception ignored) {}
+                    try { st.task().cancel(); } catch (Exception ignored) {}
                 }
                 return;
             }
@@ -1518,7 +1967,7 @@ public final class OrbisProxyLink {
             if (elapsedSec >= pollTimeoutSeconds) {
                 PollState st = pollTasks.remove(uuid);
                 if (st != null) {
-                    try { st.task.cancel(); } catch (Exception ignored) {}
+                    try { st.task().cancel(); } catch (Exception ignored) {}
                 }
                 p.get().sendMessage(Component.text(msg("link_timed_out", "⌛ Link timed out. Run /link again if needed."), NamedTextColor.YELLOW));
                 return;
@@ -1538,11 +1987,14 @@ public final class OrbisProxyLink {
 
                     PollState st = pollTasks.remove(uuid);
                     if (st != null) {
-                        try { st.task.cancel(); } catch (Exception ignored) {}
+                        try { st.task().cancel(); } catch (Exception ignored) {}
                     }
 
                     // Grant LP group (best-effort)
                     maybeGrantLinkGroup(uuid);
+
+                    // Mark as verified (initial link proves identity)
+                    verifiedPlayers.add(uuid);
 
                     // Refresh access decision to pick up maintenance state.
                     refreshAccessAsync(uuid, survivalServer, false);
