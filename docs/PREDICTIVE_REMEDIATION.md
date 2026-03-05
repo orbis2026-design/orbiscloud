@@ -178,10 +178,19 @@ In `bot.py`, add a background health loop:
 import os, asyncio, signal
 
 async def watchdog_loop():
-    """Notify systemd watchdog every 15 seconds."""
+    """Notify systemd watchdog every 15 seconds.
+
+    Requires either the ``sdnotify`` package (``pip install sdnotify``) or
+    manual UNIX socket communication as shown below.
+    """
     while True:
         try:
-            # sd_notify equivalent via environment variable
+            # Option A: use the sdnotify package (recommended).
+            #   pip install sdnotify
+            #   from sdnotify import SystemdNotifier
+            #   SystemdNotifier().notify("WATCHDOG=1")
+
+            # Option B: direct UNIX socket communication (no extra dependency).
             notify_socket = os.environ.get("NOTIFY_SOCKET")
             if notify_socket:
                 import socket

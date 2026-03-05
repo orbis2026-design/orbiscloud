@@ -183,7 +183,7 @@ def setup_metrics(app) -> None:
                 start = time.perf_counter()
                 response = await call_next(request)
                 elapsed = time.perf_counter() - start
-                # Normalise path to avoid high-cardinality label explosion.
+                # Normalize path to avoid high-cardinality label explosion.
                 path = request.url.path
                 METRICS.request_duration.labels(
                     endpoint=path, method=request.method

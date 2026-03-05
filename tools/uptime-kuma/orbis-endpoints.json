@@ -1,4 +1,5 @@
 {
+  "_note": "Replace all placeholder URLs (example.net, host-alpha.internal) with your actual deployment endpoints before importing into Uptime Kuma.",
   "monitors": [
     {
       "name": "orbis-bot /health",
