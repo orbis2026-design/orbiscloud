@@ -15,7 +15,8 @@ This documentation set was refreshed to focus on production operations, failure 
 - Configuration matrix: `docs/CONFIG_KNOBS.md`
 - Folia/Paper scheduler discipline: `docs/FOLIA_SUPPORT.md`
 - Documentation index + coverage scan: `docs/DOCUMENTATION_INDEX.md`
-- Hybrid auth implementation (all 7 phases): `docs/HYBRID_AUTH_ROADMAP.md`
+- Hybrid auth implementation (all 7 phases — ✅ COMPLETE): `docs/HYBRID_AUTH_ROADMAP.md`
+- Production migration guide (legacy → HYBRID_AUTH): `docs/HYBRID_AUTH_MIGRATION_GUIDE.md`
 - Offline/cracked migration reference (completed): `docs/OFFLINE_MODE_MIGRATION.md`
 - Operational checklist: `ROLL_OUT_CHECKLIST.md`
 
@@ -30,9 +31,10 @@ This documentation set was refreshed to focus on production operations, failure 
 - Secret/config drift between Cloud, Velocity, Paper, Web.
 - `.env` loss during deploy or git operations when env files are not isolated from git-controlled files.
 - **Note**: Cracked player support requires `enforce-secure-profile=false` in `paper-global.yml` on all backend Paper servers.
+- Hybrid auth config drift: new `HYBRID_AUTH`-era keys (`identity_mode`, `offline_identity_strategy`, `floodgate_enabled`, `strip_chat_signatures`, `auth_resolve_path`, `auth_challenge_path`) must be present in `orbis-velocity-link/config.toml`; missing keys silently revert to legacy behavior.
 
 ## Documentation hygiene
-- Legacy storefront notes are retained only as **archived context** under `orbis-tebex-storefront/`.
+- `orbis-tebex-storefront/` has been **removed** from the repository. It was the deprecated Tebex-based storefront, fully superseded by `orbis-web/`.
 - Canonical web surface is `orbis-web/`.
 
 
@@ -42,7 +44,7 @@ This documentation set was refreshed to focus on production operations, failure 
 
 ## Supported cloud auth operation modes
 
-Orbis Cloud supports two production operation modes for storefront/control authorization. Both modes use signed web→cloud service credentials; the difference is whether a Discord operator bearer token is also present in the session.
+Orbis Cloud supports two production operation modes for storefront/control authorization (post-HYBRID_AUTH production baseline). Both modes use signed web→cloud service credentials; the difference is whether a Discord operator bearer token is also present in the session.
 
 ### 1) Operator-token mode (Discord token present)
 
