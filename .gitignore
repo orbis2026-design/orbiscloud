@@ -7,6 +7,9 @@ dist/
 build/
 out/
 
+# Gradle caches
+.gradle/
+
 # Python
 __pycache__/
 *.pyc
