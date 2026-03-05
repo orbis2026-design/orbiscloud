@@ -19,3 +19,9 @@
 10. Reduce duplicate/legacy docs and keep one canonical path per component.
 11. Expand integration test harness for signed requests and action lifecycle.
 12. Formalize release checklist with compatibility matrix (Paper/Folia/Velocity).
+
+## Phase E: Post-Hybrid-Auth hardening
+13. Add auth-resolve latency monitoring and Mojang API circuit breaker.
+14. Complete SQLite → PostgreSQL migration for orbis-bot under hybrid auth identity load.
+15. Deploy predictive remediation infrastructure (Prometheus + Loki + Uptime Kuma).
+16. Add auth cache LRU eviction and size monitoring to orbis-velocity-link.

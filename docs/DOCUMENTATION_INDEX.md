@@ -18,6 +18,7 @@ This document is the central navigation page for systems, modules, capabilities,
 - `README.md` (root overview)
 - `docs/SYSTEM_STATUS_AND_GOALS.md`
 - `docs/ROADMAP_50.md`
+- `docs/HYBRID_AUTH_ROADMAP.md`
 
 ### Setup and deployment
 - `docs/BUILD_AND_SETUP.md`
@@ -55,6 +56,7 @@ This document is the central navigation page for systems, modules, capabilities,
 - Discord link-code flow
 - Maintenance gate with bypass permissions
 - Social/friends/party command bridge
+- Hybrid auth: cryptographic forking for Java Premium, Bedrock/Geyser, and Cracked/Offline players
 
 ### orbis-web capabilities
 - Storefront and policy pages
@@ -75,10 +77,15 @@ This document is the central navigation page for systems, modules, capabilities,
 - Proxy linking/gating issues: see `orbis-velocity-link/CONFIG.md` + `COMMANDS.md`
 - Web auth/control issues: see `orbis-web/CONFIG.md`
 
-## 5) New development-focus migration guide
+## 5) Identity and authentication
 
-For switching from premium/online UUID assumptions to offline/cracked mode (including Floodgate/Geyser concerns), use:
+- `docs/HYBRID_AUTH_ROADMAP.md` — completed hybrid auth implementation (all 7 phases)
+- `docs/OFFLINE_MODE_MIGRATION.md` — completed migration reference (offline/cracked identity)
+
+## 6) Completed migration reference
+
+The offline/cracked identity migration is complete. For historical context and post-migration audit:
 
 - `docs/OFFLINE_MODE_MIGRATION.md`
 
-This guide is designed for pre-production rollout sequencing and compatibility hardening.
+This guide covers the pre-production rollout sequencing and compatibility hardening that was completed as part of the HYBRID_AUTH_ROADMAP.

@@ -15,11 +15,12 @@ This documentation set was refreshed to focus on production operations, failure 
 - Configuration matrix: `docs/CONFIG_KNOBS.md`
 - Folia/Paper scheduler discipline: `docs/FOLIA_SUPPORT.md`
 - Documentation index + coverage scan: `docs/DOCUMENTATION_INDEX.md`
-- Offline-mode migration runbook (dev): `docs/OFFLINE_MODE_MIGRATION.md`
+- Hybrid auth implementation (all 7 phases): `docs/HYBRID_AUTH_ROADMAP.md`
+- Offline/cracked migration reference (completed): `docs/OFFLINE_MODE_MIGRATION.md`
 - Operational checklist: `ROLL_OUT_CHECKLIST.md`
 
 ## Current architecture summary
-1. Players authenticate/link via Velocity + Discord (through Orbis Cloud).
+1. Players authenticate/link via Velocity + Discord (through Orbis Cloud). Three player categories are supported: **Java Premium** (Mojang auth), **Bedrock/Geyser** (Floodgate), and **Cracked/Offline** (Discord 2FA challenge).
 2. Purchases and admin events originate from Orbis Web or Discord workflows.
 3. Orbis Cloud signs/queues actions per server target.
 4. Paper Agent polls, validates, and executes action slices safely in scheduler contexts.
@@ -28,6 +29,7 @@ This documentation set was refreshed to focus on production operations, failure 
 - Service boot/runtime drift (e.g., systemd `status=203/EXEC` from invalid `ExecStart` path).
 - Secret/config drift between Cloud, Velocity, Paper, Web.
 - `.env` loss during deploy or git operations when env files are not isolated from git-controlled files.
+- **Note**: Cracked player support requires `enforce-secure-profile=false` in `paper-global.yml` on all backend Paper servers.
 
 ## Documentation hygiene
 - Legacy storefront notes are retained only as **archived context** under `orbis-tebex-storefront/`.

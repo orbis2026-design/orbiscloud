@@ -1,0 +1,41 @@
+[Unit]
+Description=Orbis Cloud control-plane service (Discord bot + FastAPI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+# Update these paths to match your deployment layout.
+WorkingDirectory=/opt/orbis/bot
+ExecStart=/opt/orbis/bot/.venv/bin/uvicorn bot:APP --host 127.0.0.1 --port 8765 --no-access-log
+EnvironmentFile=/etc/orbis/orbis-bot.env
+
+# Process identity — run as a dedicated non-root user.
+User=orbis
+Group=orbis
+
+# Restart policy
+Restart=on-failure
+RestartSec=5s
+
+# systemd watchdog — the service must call sd_notify(WATCHDOG=1) at least every 30 seconds.
+# See docs/PREDICTIVE_REMEDIATION.md for the watchdog_loop() implementation in bot.py.
+WatchdogSec=30
+
+# Resource limits
+LimitNOFILE=65536
+LimitNPROC=512
+
+# Security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/orbis/bot /var/lib/orbis
+
+# Logging — captured by journald; Promtail/Alloy ships to Loki.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=orbis-bot
+
+[Install]
+WantedBy=multi-user.target

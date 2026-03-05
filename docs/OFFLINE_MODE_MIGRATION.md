@@ -1,8 +1,10 @@
-# Offline/Cracked Mode Migration Guide (Development Environment)
+# Offline/Cracked Mode Migration Guide
 
-This runbook outlines a safe development-first migration from premium-only UUID assumptions to full offline/cracked compatibility, while remaining compatible with Floodgate/Geyser players.
+> **Status: Migration complete.** This document is retained for reference and post-migration audit purposes. The hybrid auth system (all 7 phases of `docs/HYBRID_AUTH_ROADMAP.md`) is live in production supporting Java Premium, Bedrock/Geyser, and Cracked/Offline player categories.
 
-> Scope: pre-production only. Do not treat this as a one-click production runbook.
+---
+
+This runbook outlines the development-phase migration from premium-only UUID assumptions to full offline/cracked compatibility, while remaining compatible with Floodgate/Geyser players.
 
 ## 1) Why migration is required
 

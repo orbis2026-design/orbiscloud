@@ -1,0 +1,45 @@
+[Unit]
+Description=Orbis host-local signed service control daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+# Update these paths to match your deployment layout.
+WorkingDirectory=/opt/orbis/host-agent
+ExecStart=/opt/orbis/host-agent/.venv/bin/uvicorn agent:APP --host 0.0.0.0 --port 8443 --ssl-keyfile /etc/orbis/tls/host-agent.key --ssl-certfile /etc/orbis/tls/host-agent.crt --no-access-log
+EnvironmentFile=/etc/orbis/orbis-host-agent.env
+
+# Process identity
+User=orbis
+Group=orbis
+
+# Restart policy
+Restart=on-failure
+RestartSec=5s
+
+# systemd watchdog — the service must call sd_notify(WATCHDOG=1) at least every 30 seconds.
+# See docs/PREDICTIVE_REMEDIATION.md for the watchdog integration guidance.
+WatchdogSec=30
+
+# Resource limits
+LimitNOFILE=16384
+LimitNPROC=256
+
+# Security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/orbis/host-agent /var/lib/orbis
+
+# Allow host-agent to control system services via systemd D-Bus API.
+# Remove this if host-agent does not use systemctl/D-Bus integration.
+# SupplementaryGroups=systemd-journal
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=orbis-host-agent
+
+[Install]
+WantedBy=multi-user.target

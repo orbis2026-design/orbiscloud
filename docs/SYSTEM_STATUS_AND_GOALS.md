@@ -16,7 +16,8 @@
 - **Single-file Cloud service complexity** (`orbis-bot/bot.py`) increases regression blast radius.
 
 ## Performance concerns
-- SQLite contention/latency under high webhook + action + link polling load.
+- SQLite contention/latency under high webhook + action + link polling load; auth-resolve hotpath adds additional identity dual-write overhead under hybrid auth.
+- Auth-resolve hotpath latency affects all three player categories (Premium, Bedrock, Cracked) at connection time.
 - Overly aggressive poll intervals on proxy and paper-agent.
 - Large command queues or unbounded maintenance/list operations.
 
@@ -38,6 +39,7 @@
 - Edge gating and link UX at proxy boundary
 - Maintenance/bypass enforcement at join time
 - Social command bridge and presence updates
+- Hybrid auth: cryptographic forking for Java Premium, Bedrock/Geyser, and Cracked/Offline players
 
 ### orbis-web
 - Commerce + admin/operator control surfaces
@@ -45,6 +47,8 @@
 - Owner step-up security model
 
 ## Development-phase priority addendum
-1. Complete offline/cracked identity migration with Floodgate/Geyser parity (`docs/OFFLINE_MODE_MIGRATION.md`).
-2. Add reconnect intent/autosend behavior for linked users during backend restarts.
-3. Keep dual identity compatibility until post-migration validation is complete.
+1. ✅ **Completed**: Offline/cracked identity migration with Floodgate/Geyser parity (`docs/OFFLINE_MODE_MIGRATION.md`, `docs/HYBRID_AUTH_ROADMAP.md`).
+2. Hybrid auth hardening and monitoring: auth-resolve latency, cache hit-rate alerting, Mojang API circuit breaker.
+3. SQLite → PostgreSQL migration for orbis-bot under hybrid auth identity load (`docs/POSTGRESQL_MIGRATION.md`).
+4. Deploy predictive remediation infrastructure: Prometheus + Loki + Uptime Kuma (`docs/PREDICTIVE_REMEDIATION.md`).
+5. Add reconnect intent/autosend behavior for linked users during backend restarts.

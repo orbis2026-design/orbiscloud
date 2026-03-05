@@ -1,0 +1,65 @@
+{
+  "_note": "Replace all placeholder URLs (example.net, host-alpha.internal) with your actual deployment endpoints before importing into Uptime Kuma.",
+  "monitors": [
+    {
+      "name": "orbis-bot /health",
+      "type": "http",
+      "url": "https://cloud.example.net/health",
+      "interval": 30,
+      "retryInterval": 30,
+      "maxretries": 3,
+      "keyword": null,
+      "expiryNotification": false,
+      "ignoreTls": false,
+      "description": "OrbisCloud control-plane health check. Critical for auth-resolve, action queue, and Discord bot availability."
+    },
+    {
+      "name": "orbis-host-agent /health",
+      "type": "http",
+      "url": "https://host-alpha.internal:8443/health",
+      "interval": 30,
+      "retryInterval": 30,
+      "maxretries": 3,
+      "keyword": null,
+      "expiryNotification": false,
+      "ignoreTls": true,
+      "description": "Host-local signed service control daemon health check. Required for owner-control host operations."
+    },
+    {
+      "name": "orbis-web",
+      "type": "http",
+      "url": "https://web.example.net",
+      "interval": 60,
+      "retryInterval": 60,
+      "maxretries": 2,
+      "keyword": null,
+      "expiryNotification": false,
+      "ignoreTls": false,
+      "description": "Next.js webstore/admin surface availability check."
+    },
+    {
+      "name": "Mojang API",
+      "type": "http",
+      "url": "https://api.mojang.com",
+      "interval": 120,
+      "retryInterval": 60,
+      "maxretries": 2,
+      "keyword": null,
+      "expiryNotification": false,
+      "ignoreTls": false,
+      "description": "Mojang profile API — critical for Phase 1 auth-resolve (premium player verification). Outage causes fail-closed rejection of premium players."
+    },
+    {
+      "name": "Discord API",
+      "type": "http",
+      "url": "https://discord.com/api/v10/gateway",
+      "interval": 120,
+      "retryInterval": 60,
+      "maxretries": 2,
+      "keyword": null,
+      "expiryNotification": false,
+      "ignoreTls": false,
+      "description": "Discord gateway API reachability — critical for Phase 3 Discord 2FA challenge delivery. Outage blocks cracked player login."
+    }
+  ]
+}
