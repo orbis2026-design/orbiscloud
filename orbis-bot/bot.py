@@ -423,6 +423,12 @@ def is_uuid(u: str) -> bool:
     u = normalize_uuid(u)
     return bool(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", u))
 
+def _offline_uuid(username: str) -> str:
+    """Compute the offline (cracked) UUID for a Minecraft username.
+    Matches Minecraft's OfflinePlayer UUID derivation: MD5 of "OfflinePlayer:<name>", version 3."""
+    raw = hashlib.md5(f"OfflinePlayer:{username}".encode()).digest()
+    return str(uuid_module.UUID(bytes=raw, version=3))
+
 def short_code(n: int = 6) -> str:
     alphabet = string.ascii_uppercase + string.digits
     alphabet = alphabet.replace("O", "").replace("0", "").replace("I", "").replace("1", "")
@@ -5246,36 +5252,32 @@ async def rename_cmd(interaction: discord.Interaction, new_name: str):
         )
         return
 
-    # Find the player's existing access row (matched by old discord_id before unlink)
+    # Find the player's existing access row (matched by old name before unlink)
     access_row = await db_fetchone(
         "SELECT uuid, ign FROM access WHERE LOWER(ign)=? AND linked=0",
         (old_name.lower(),),
     )
     old_uuid = access_row["uuid"] if access_row else None
-    # Offline UUID for cracked players derived from name
-    new_uuid = str(uuid_module.UUID(bytes=hashlib.md5(f"OfflinePlayer:{nname}".encode()).digest(), version=3))
+    # Offline UUID for cracked players derived from name (matching Minecraft's OfflinePlayer convention)
+    new_uuid = _offline_uuid(nname)
 
     now_iso = utcnow().isoformat()
     if old_uuid:
-        # Re-link with new name + new offline UUID
+        # Update existing row: rename + re-link atomically
         await DB.execute(
-            "UPDATE access SET ign=?, identity_key=?, updated_at=? WHERE uuid=?",
-            (nname, nname.lower(), now_iso, old_uuid),
+            "UPDATE access SET ign=?, discord_id=?, linked=1, survival_access=1, identity_key=?, updated_at=? WHERE uuid=?",
+            (nname, interaction.user.id, nname.lower(), now_iso, old_uuid),
         )
+        target_uuid = old_uuid
     else:
-        # Create a fresh row for them
+        # No existing row found; create a fresh linked row with the new identity
+        target_uuid = new_uuid
         await DB.execute(
-            "INSERT OR IGNORE INTO access (uuid, ign, discord_id, linked, survival_access, identity_key, created_at, updated_at) VALUES (?,?,?,0,0,?,?,?)",
-            (new_uuid, nname, interaction.user.id, nname.lower(), now_iso, now_iso),
+            "INSERT OR REPLACE INTO access (uuid, ign, discord_id, linked, survival_access, identity_key, created_at, updated_at) VALUES (?,?,?,1,1,?,?,?)",
+            (target_uuid, nname, interaction.user.id, nname.lower(), now_iso, now_iso),
         )
 
-    # Re-link the displaced player with the new name
-    await DB.execute(
-        "UPDATE access SET discord_id=?, linked=1, survival_access=1, identity_key=?, updated_at=? WHERE ign=? COLLATE NOCASE",
-        (interaction.user.id, nname.lower(), now_iso, nname),
-    )
     # Restore server_access for survival
-    target_uuid = old_uuid or new_uuid
     await DB.execute(
         "INSERT INTO server_access (uuid, server, access, updated_at) VALUES (?,?,1,?) "
         "ON CONFLICT(uuid, server) DO UPDATE SET access=1, updated_at=excluded.updated_at",

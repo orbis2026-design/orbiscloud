@@ -787,11 +787,20 @@ boolean ok = fut.get(commandTimeoutSeconds, TimeUnit.SECONDS);
                         java.io.File oldDatOld = new java.io.File(playerDataDir, oldUuidStr + ".dat_old");
                         java.io.File newDat = new java.io.File(playerDataDir, newUuidStr + ".dat");
                         if (oldDat.exists() && !newDat.exists()) {
-                            oldDat.renameTo(newDat);
-                            log.append(" dat_migrated=").append(world.getName()).append(";");
+                            boolean renamed = oldDat.renameTo(newDat);
+                            if (renamed) {
+                                log.append(" dat_migrated=").append(world.getName()).append(";");
+                            } else {
+                                log.append(" dat_migrate_failed=").append(world.getName()).append(";");
+                                getLogger().warning("[OrbisAgent] rename_player: failed to rename "
+                                    + oldDat.getPath() + " -> " + newDat.getPath());
+                            }
                         }
                         if (oldDatOld.exists()) {
-                            oldDatOld.renameTo(new java.io.File(playerDataDir, newUuidStr + ".dat_old"));
+                            boolean renamedOld = oldDatOld.renameTo(new java.io.File(playerDataDir, newUuidStr + ".dat_old"));
+                            if (!renamedOld) {
+                                getLogger().warning("[OrbisAgent] rename_player: failed to rename dat_old for " + world.getName());
+                            }
                         }
                     }
                 }
