@@ -151,3 +151,12 @@ Phase 1 is the absolute prerequisite. Phases 2, 4, and 7 can be implemented imme
 | Signature v2 (HMAC-SHA256) for all inter-service communication | ✅ |
 | Scoped keyring (`ORBIS_KEYRING_JSON`) with per-client least-privilege scopes | ✅ |
 | `docs/OFFLINE_MODE_MIGRATION.md` phased rollout plan | ✅ |
+| Phase 1 — `PreLoginEvent` handler with `EventTask.async()` + `/api/auth/resolve` | ✅ |
+| Phase 1 — In-memory TTL auth type cache (`username → auth_type`) | ✅ |
+| Phase 2 — `LoginEvent` Floodgate spoof detection via reflection | ✅ |
+| Phase 3 — `POST /api/auth/challenge` initiation for cracked linked players | ✅ |
+| Phase 3 — `GET /api/auth/challenge/status/{challenge_id}` polling endpoint | ✅ |
+| Phase 3 — Challenge polling, auto-approve, approve/deny/timeout handling | ✅ |
+| Phase 3 — `AuthChallengeView` Discord DM buttons (Approve/Deny) in orbis-bot | ✅ |
+| Phase 4 — `CommandExecuteEvent` + `PlayerChatEvent` limbo restriction | ✅ |
+| Phase 4 — Configurable `allowed_limbo_commands` + `limbo_server` | ✅ |
