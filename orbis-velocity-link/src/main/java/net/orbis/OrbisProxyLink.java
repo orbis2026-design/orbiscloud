@@ -181,6 +181,9 @@ public final class OrbisProxyLink {
     private String limboServer;
     private Set<String> allowedLimboCommands;
 
+    // Phase 7: Chat signature handling (1.21.4+)
+    private boolean stripChatSignatures;
+
     private String mcLookupPathTemplate;
 
     private String friendsListPathTemplate;
@@ -493,6 +496,28 @@ public final class OrbisProxyLink {
     @Subscribe
     public void onPlayerChat(PlayerChatEvent event) {
         Player player = event.getPlayer();
+
+        // Phase 7: Strip/normalize Mojang chat signatures for cracked players (1.21.4+).
+        // Cracked players do not have Mojang-signed chat profiles. Setting the ChatResult
+        // to the same message text causes Velocity to forward it without the original
+        // Mojang signature chain, which prevents backend kicks on unsigned packets.
+        // NOTE: enforce-secure-profile=false must be set in paper-global.yml on all
+        // backend Paper servers for cracked player chat to be accepted without signatures.
+        if (stripChatSignatures) {
+            CachedAuthType authType = authTypeCache.get(player.getUsername().toLowerCase(Locale.ROOT));
+            if (authType != null && "cracked".equals(authType.authType())) {
+                // Replacing the message with its own text clears the Mojang signature chain.
+                event.setResult(PlayerChatEvent.ChatResult.message(event.getMessage()));
+                proxy.getConsoleCommandSource().sendMessage(Component.text(
+                    msg("chat_signature_warning",
+                        "[OrbisProxyLink] WARN: Cracked player " + player.getUsername()
+                        + " sent signed chat — stripped signature. Ensure enforce-secure-profile=false"
+                        + " in paper-global.yml on all backends.",
+                        Map.of("player", player.getUsername())),
+                    NamedTextColor.YELLOW));
+            }
+        }
+
         if (limboServer == null || limboServer.isBlank()) return;
 
         Optional<ServerConnection> server = player.getCurrentServer();
@@ -925,6 +950,9 @@ public final class OrbisProxyLink {
             } else {
                 allowedLimboCommands = Set.of("link", "discord", "survival");
             }
+
+            // Phase 7: Chat signature handling (1.21.4+)
+            stripChatSignatures = Boolean.TRUE.equals(toml.getBoolean("strip_chat_signatures", true));
 
             messagePrefix = toml.getString("message_prefix", "[Orbis] ");
             Toml msgSection = toml.getTable("messages");
