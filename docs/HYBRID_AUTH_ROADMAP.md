@@ -160,3 +160,15 @@ Phase 1 is the absolute prerequisite. Phases 2, 4, and 7 can be implemented imme
 | Phase 3 — `AuthChallengeView` Discord DM buttons (Approve/Deny) in orbis-bot | ✅ |
 | Phase 4 — `CommandExecuteEvent` + `PlayerChatEvent` limbo restriction | ✅ |
 | Phase 4 — Configurable `allowed_limbo_commands` + `limbo_server` | ✅ |
+| Phase 5 — `premium_claims` table + `/premium claim` Discord slash command | ✅ |
+| Phase 5 — `/rename` Discord slash command for displaced cracked players | ✅ |
+| Phase 5 — `rename_player` action handler in orbis-paper-agent (`.dat` migration, LuckPerms remap) | ✅ |
+| Phase 6A — `identity_key` column on `access` table (ALTER TABLE migration) | ✅ |
+| Phase 6A — Dual-write `identity_key` on all `INSERT`/`UPDATE access` statements | ✅ |
+| Phase 6B — `migrate_identity_keys()` startup back-fill (name_lower strategy) | ✅ |
+| Phase 6B — `GET /access/by-identity/{identity_key}/{server}` endpoint | ✅ |
+| Phase 6B — `CREATE INDEX idx_access_identity_key ON access(identity_key)` | ✅ |
+| Phase 7 — `strip_chat_signatures` config option in `config.toml` (default true) | ✅ |
+| Phase 7 — Chat signature normalization for cracked players in `onPlayerChat` | ✅ |
+| Phase 7 — `chat_signature_warning` message + console warning for `enforce-secure-profile` | ✅ |
+| Phase 7 — `enforce-secure-profile=false` documentation in `config.toml` | ✅ |

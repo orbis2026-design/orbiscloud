@@ -517,6 +517,9 @@ private void drainCommandQueueTick() {
             case "WHITELIST_SYNC", "WHITELIST_SET" -> {
                 return whitelistSync(payload);
             }
+            case "RENAME_PLAYER" -> {
+                return renamePlayer(payload);
+            }
             default -> {
                 // Future-compat: try to interpret unknown action types.
                 if (payload.has("command")) {
@@ -745,6 +748,92 @@ boolean ok = fut.get(commandTimeoutSeconds, TimeUnit.SECONDS);
         });
 
         return fut.get(10, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Phase 5: rename_player action handler.
+     * Migrates Paper-side player data files, LuckPerms UUID mappings, and logs
+     * the rename for GriefDefender/GriefPrevention claim migration.
+     *
+     * Payload: { old_name, new_name, old_uuid, new_uuid }
+     */
+    private ActionResult renamePlayer(JsonObject payload) throws Exception {
+        String oldName = getString(payload, "old_name", "");
+        String newName = getString(payload, "new_name", "");
+        String oldUuidStr = getString(payload, "old_uuid", "");
+        String newUuidStr = getString(payload, "new_uuid", "");
+
+        if (oldName.isBlank() || newName.isBlank()) {
+            return ActionResult.fail("rename_player: old_name and new_name are required");
+        }
+
+        getLogger().info("[OrbisAgent] rename_player: " + oldName + " -> " + newName
+                + " (old_uuid=" + oldUuidStr + ", new_uuid=" + newUuidStr + ")");
+
+        StringBuilder log = new StringBuilder();
+        log.append("rename_player: ").append(oldName).append(" -> ").append(newName).append(";");
+
+        CompletableFuture<ActionResult> fut = new CompletableFuture<>();
+        OrbisSchedulers.runGlobalNow(this, () -> {
+            try {
+                // 1. Migrate player .dat files in the world directories
+                java.io.File worldContainer = Bukkit.getWorldContainer();
+                for (org.bukkit.World world : Bukkit.getWorlds()) {
+                    java.io.File playerDataDir = new java.io.File(world.getWorldFolder(), "playerdata");
+                    if (!playerDataDir.exists()) continue;
+                    // Attempt to rename by old UUID if present
+                    if (!oldUuidStr.isBlank()) {
+                        java.io.File oldDat = new java.io.File(playerDataDir, oldUuidStr + ".dat");
+                        java.io.File oldDatOld = new java.io.File(playerDataDir, oldUuidStr + ".dat_old");
+                        java.io.File newDat = new java.io.File(playerDataDir, newUuidStr + ".dat");
+                        if (oldDat.exists() && !newDat.exists()) {
+                            oldDat.renameTo(newDat);
+                            log.append(" dat_migrated=").append(world.getName()).append(";");
+                        }
+                        if (oldDatOld.exists()) {
+                            oldDatOld.renameTo(new java.io.File(playerDataDir, newUuidStr + ".dat_old"));
+                        }
+                    }
+                }
+
+                // 2. LuckPerms UUID remapping (if LuckPerms API is available on Paper)
+                try {
+                    net.luckperms.api.LuckPerms lp = net.luckperms.api.LuckPermsProvider.get();
+                    if (!oldUuidStr.isBlank() && !newUuidStr.isBlank()) {
+                        java.util.UUID oldUuid = java.util.UUID.fromString(oldUuidStr);
+                        java.util.UUID newUuid = java.util.UUID.fromString(newUuidStr);
+                        lp.getUserManager().loadUser(oldUuid).thenAccept(user -> {
+                            if (user != null) {
+                                // Clone nodes to new UUID user
+                                lp.getUserManager().loadUser(newUuid).thenAccept(newUser -> {
+                                    if (newUser != null) {
+                                        user.data().toCollection().forEach(node -> newUser.data().add(node));
+                                        lp.getUserManager().saveUser(newUser);
+                                    }
+                                });
+                            }
+                        }).get(5, TimeUnit.SECONDS);
+                        log.append(" luckperms_migrated=true;");
+                    }
+                } catch (Throwable lpEx) {
+                    log.append(" luckperms_skipped=").append(lpEx.getMessage()).append(";");
+                }
+
+                // 3. Log rename for GriefDefender/GriefPrevention manual migration
+                // (Full API integration requires those plugins' APIs as compile deps;
+                //  log here so admins can perform the migration manually.)
+                getLogger().warning("[OrbisAgent] rename_player: GriefDefender/GriefPrevention claim data"
+                        + " for " + oldName + " (" + oldUuidStr + ") must be manually migrated to "
+                        + newName + " (" + newUuidStr + ").");
+                log.append(" grief_data=manual_migration_required;");
+
+                fut.complete(ActionResult.ok(log.toString()));
+            } catch (Throwable t) {
+                fut.complete(ActionResult.fail("rename_player error: " + t.getMessage()));
+            }
+        });
+
+        return fut.get(30, TimeUnit.SECONDS);
     }
 
     private void ackAction(int id, boolean ok, String error, String result, String traceId) {

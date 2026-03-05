@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import uuid as uuid_module
 import hmac
 import json
 import os
@@ -1182,6 +1183,15 @@ async def db_init() -> None:
         status TEXT NOT NULL DEFAULT 'pending'
     );
 
+    CREATE TABLE IF NOT EXISTS premium_claims (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL,
+        premium_uuid TEXT NOT NULL,
+        old_discord_id TEXT,
+        claimed_at TEXT NOT NULL,
+        status TEXT DEFAULT 'pending'
+    );
+
     """)
 
     # ----------------------------
@@ -1294,6 +1304,19 @@ async def db_init() -> None:
         await DB.execute("CREATE INDEX IF NOT EXISTS idx_giveaways_status_ends ON giveaways(status, ends_at)")
         await DB.commit()
 
+    # Phase 6A: identity_key column on access table (safe to run each boot)
+    try:
+        acols = await db_fetchall("PRAGMA table_info(access)")
+        acolnames = {c["name"] for c in acols}
+        if "identity_key" not in acolnames:
+            await DB.execute("ALTER TABLE access ADD COLUMN identity_key TEXT")
+            await DB.commit()
+    except sqlite3.OperationalError:
+        pass
+    with contextlib.suppress(Exception):
+        await DB.execute("CREATE INDEX IF NOT EXISTS idx_access_identity_key ON access(identity_key)")
+        await DB.commit()
+
     await refresh_ticket_dept_cache()
     await refresh_ticket_panel_cache()
     reload_social_configs()
@@ -1389,6 +1412,30 @@ async def db_init_social() -> None:
     CREATE INDEX IF NOT EXISTS idx_reward_pending_uuid_server ON reward_pending(uuid, server, delivered_at, created_at);
     """)
     await DB.commit()
+
+async def migrate_identity_keys() -> None:
+    """
+    Phase 6B: Back-fill identity_key for existing access rows where it is NULL.
+    Uses name_lower strategy (matches offline_identity_strategy = 'name_lower').
+    Safe to run multiple times (idempotent).
+    """
+    assert DB is not None
+    rows = await db_fetchall("SELECT uuid, ign FROM access WHERE identity_key IS NULL AND ign IS NOT NULL AND ign != ''")
+    if not rows:
+        return
+    now = utcnow().isoformat()
+    for row in rows:
+        ign = (row["ign"] or "").strip()
+        if not ign:
+            continue
+        ik = ign.lower()
+        with contextlib.suppress(Exception):
+            await DB.execute(
+                "UPDATE access SET identity_key=?, updated_at=? WHERE uuid=? AND identity_key IS NULL",
+                (ik, now, row["uuid"]),
+            )
+    await DB.commit()
+    print(f"[Orbis] migrate_identity_keys: back-filled {len(rows)} row(s)")
 
 async def audit(actor_id: int | None, action: str, details: dict[str, Any], ok: bool, error: str | None = None) -> None:
     """Enqueue an audit row for batched DB writes."""
@@ -2421,32 +2468,34 @@ async def sync_admin_whitelist_for_server(server: str, created_by: int | None = 
         if uuid and ign:
             await enqueue_whitelist_add(s, uuid, ign, created_by)
 
-async def ensure_access_row(uuid: str, ign: str | None) -> None:
+async def ensure_access_row(uuid: str, ign: str | None, identity_key: str | None = None) -> None:
     assert DB is not None
     uuid_n = normalize_uuid(uuid)
     now = utcnow().isoformat()
+    ik = identity_key or (ign.lower() if ign else None)
     row = await db_fetchone("SELECT uuid FROM access WHERE uuid=?", (uuid_n,))
     if row:
         if ign:
-            await DB.execute("UPDATE access SET ign=?, updated_at=? WHERE uuid=?", (ign, now, uuid_n))
+            await DB.execute("UPDATE access SET ign=?, identity_key=COALESCE(identity_key, ?), updated_at=? WHERE uuid=?", (ign, ik, now, uuid_n))
     else:
         await DB.execute(
-            "INSERT INTO access (uuid, ign, discord_id, linked, survival_access, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
-            (uuid_n, ign, None, 0, 0, now, now),
+            "INSERT INTO access (uuid, ign, discord_id, linked, survival_access, identity_key, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            (uuid_n, ign, None, 0, 0, ik, now, now),
         )
     await DB.commit()
 
-async def set_linked(uuid: str, discord_id: int, ign: str | None, grant_survival: bool = True) -> None:
+async def set_linked(uuid: str, discord_id: int, ign: str | None, grant_survival: bool = True, identity_key: str | None = None) -> None:
     assert DB is not None
     uuid_n = normalize_uuid(uuid)
     now_iso = utcnow().isoformat()
+    ik = identity_key or (ign.lower() if ign else None)
 
-    await ensure_access_row(uuid_n, ign)
+    await ensure_access_row(uuid_n, ign, identity_key=ik)
 
     # Mark linked first.
     await DB.execute(
-        "UPDATE access SET discord_id=?, linked=1, updated_at=? WHERE uuid=?",
-        (discord_id, now_iso, uuid_n),
+        "UPDATE access SET discord_id=?, linked=1, identity_key=COALESCE(identity_key, ?), updated_at=? WHERE uuid=?",
+        (discord_id, ik, now_iso, uuid_n),
     )
 
     # Grant entitlements for servers configured with grant_on_link.
@@ -2966,6 +3015,7 @@ mc = app_commands.Group(name="mc", description="Minecraft lookup utilities")
 debug = app_commands.Group(name="debug", description="Diagnostics and status")
 macro = app_commands.Group(name="macro", description="Safe macro actions")
 maintenance = app_commands.Group(name="maintenance", description="Maintenance mode controls")
+premium = app_commands.Group(name="premium", description="Premium name takeover utilities")
 
 orbis.add_command(macro)
 
@@ -2975,6 +3025,7 @@ tree.add_command(ticket)
 tree.add_command(giveaway)
 tree.add_command(mc)
 tree.add_command(debug)
+tree.add_command(premium)
 
 
 @client.event
@@ -5056,6 +5107,226 @@ async def giveaway_watcher():
 
 
 # ============================================================
+# Discord: Phase 5 — Premium Name Takeover Pipeline
+# ============================================================
+
+@premium.command(name="claim", description="Claim a Minecraft username as the legitimate premium owner")
+@app_commands.describe(username="The Minecraft username you are claiming as the premium owner")
+async def premium_claim(interaction: discord.Interaction, username: str):
+    require_guild(interaction)
+    await defer_ephemeral(interaction)
+
+    assert DB is not None
+    uname = username.strip()
+    if not uname:
+        await followup_ephemeral(interaction, ui_md_card(f"👑 **Premium Claim**", [f"**error:** {ui_code('username required')}"]))
+        return
+
+    # Verify Mojang account exists for this username
+    result = await run_timeout(interaction, "Mojang lookup", mc_lookup_name(uname), 6.0)
+    if result is None:
+        return
+    canon_name, premium_uuid, source = result
+    if source == "timeout":
+        await followup_ephemeral(interaction, ui_md_card(f"👑 **Premium Claim**", [f"**error:** {ui_code('mojang timeout — try again')}"]))
+        return
+    if not premium_uuid or source == "not_found":
+        await followup_ephemeral(interaction, ui_md_card(f"👑 **Premium Claim**", [f"**error:** {ui_code('no premium account found for that name')}"]))
+        return
+
+    # Check if a cracked player is currently linked with this IGN
+    existing = await db_fetchone(
+        "SELECT uuid, discord_id, ign FROM access WHERE LOWER(ign)=? AND linked=1",
+        (uname.lower(),),
+    )
+
+    old_discord_id: str | None = None
+    if existing:
+        # Check if the linked account is NOT the premium UUID (i.e. it's a cracked player)
+        linked_uuid = normalize_uuid(existing["uuid"] or "")
+        if linked_uuid == normalize_uuid(premium_uuid):
+            await followup_ephemeral(
+                interaction,
+                ui_md_card(f"👑 **Premium Claim**", [f"**status:** {ui_code('already linked to premium uuid')} — no action needed"]),
+            )
+            return
+
+        old_discord_id = str(existing["discord_id"]) if existing["discord_id"] else None
+        # Unlink the cracked player: mark as contested
+        await DB.execute(
+            "UPDATE access SET linked=0, discord_id=NULL, survival_access=0, updated_at=? WHERE uuid=?",
+            (utcnow().isoformat(), linked_uuid),
+        )
+        await DB.execute("DELETE FROM server_access WHERE uuid=?", (linked_uuid,))
+        await DB.commit()
+
+        # Notify the displaced cracked player via DM (best-effort)
+        if old_discord_id:
+            try:
+                displaced_user = await client.fetch_user(int(old_discord_id))
+                await displaced_user.send(
+                    f"⚠️ **Your Minecraft username `{canon_name or uname}` has been claimed by the legitimate premium account owner.**\n"
+                    f"Your Discord link for that username has been removed.\n"
+                    f"Please use `/rename new_name:<your new name>` in the Orbis Discord to pick a new username before reconnecting.",
+                )
+            except Exception:
+                pass  # DM may be closed; best-effort
+
+    # Record the claim
+    await DB.execute(
+        "INSERT INTO premium_claims (username, premium_uuid, old_discord_id, claimed_at, status) VALUES (?,?,?,?,?)",
+        (canon_name or uname, premium_uuid, old_discord_id, utcnow().isoformat(), "claimed"),
+    )
+    await DB.commit()
+
+    await audit(
+        interaction.user.id,
+        "premium_claim",
+        {"username": uname, "premium_uuid": premium_uuid, "old_discord_id": old_discord_id},
+        True,
+    )
+
+    lines = [
+        f"**username:** {ui_code(canon_name or uname)}",
+        f"**premium_uuid:** {ui_code(premium_uuid)}",
+        f"**status:** {ui_code('claimed')}",
+    ]
+    if old_discord_id:
+        lines.append(f"**displaced:** {ui_code(old_discord_id)} (notified via DM)")
+    await followup_ephemeral(interaction, ui_md_card(f"👑 **Premium Claim**", lines))
+
+
+@tree.command(name="rename", description="Pick a new Minecraft username after being displaced by a premium claim", guild=discord.Object(id=GUILD_ID))
+@app_commands.describe(new_name="Your new Minecraft username")
+async def rename_cmd(interaction: discord.Interaction, new_name: str):
+    require_guild(interaction)
+    await defer_ephemeral(interaction)
+
+    assert DB is not None
+    nname = new_name.strip()
+    if not nname:
+        await followup_ephemeral(interaction, ui_md_card(f"✏️ **Rename**", [f"**error:** {ui_code('new_name required')}"]))
+        return
+
+    # Verify invoking user was displaced by a premium claim (their discord_id must appear in premium_claims)
+    claim = await db_fetchone(
+        "SELECT id, username, premium_uuid FROM premium_claims WHERE old_discord_id=? AND status='claimed'",
+        (str(interaction.user.id),),
+    )
+    if not claim:
+        await followup_ephemeral(
+            interaction,
+            ui_md_card(f"✏️ **Rename**", [f"**error:** {ui_code('no pending premium displacement for your account')}"]),
+        )
+        return
+
+    old_name = claim["username"]
+
+    # Validate the new name is not taken (Mojang API check)
+    mojang_result = await run_timeout(interaction, "Mojang lookup", mc_lookup_name(nname), 6.0)
+    if mojang_result is None:
+        return
+    _, mojang_uuid, mojang_source = mojang_result
+    if mojang_uuid and mojang_source not in ("not_found",):
+        await followup_ephemeral(
+            interaction,
+            ui_md_card(f"✏️ **Rename**", [f"**error:** {ui_code('that name belongs to a premium account — choose another')}"]),
+        )
+        return
+
+    # Check DB: name not already linked to another player
+    db_conflict = await db_fetchone(
+        "SELECT uuid FROM access WHERE LOWER(ign)=? AND linked=1",
+        (nname.lower(),),
+    )
+    if db_conflict:
+        await followup_ephemeral(
+            interaction,
+            ui_md_card(f"✏️ **Rename**", [f"**error:** {ui_code('that name is already in use — choose another')}"]),
+        )
+        return
+
+    # Find the player's existing access row (matched by old discord_id before unlink)
+    access_row = await db_fetchone(
+        "SELECT uuid, ign FROM access WHERE LOWER(ign)=? AND linked=0",
+        (old_name.lower(),),
+    )
+    old_uuid = access_row["uuid"] if access_row else None
+    # Offline UUID for cracked players derived from name
+    new_uuid = str(uuid_module.UUID(bytes=hashlib.md5(f"OfflinePlayer:{nname}".encode()).digest(), version=3))
+
+    now_iso = utcnow().isoformat()
+    if old_uuid:
+        # Re-link with new name + new offline UUID
+        await DB.execute(
+            "UPDATE access SET ign=?, identity_key=?, updated_at=? WHERE uuid=?",
+            (nname, nname.lower(), now_iso, old_uuid),
+        )
+    else:
+        # Create a fresh row for them
+        await DB.execute(
+            "INSERT OR IGNORE INTO access (uuid, ign, discord_id, linked, survival_access, identity_key, created_at, updated_at) VALUES (?,?,?,0,0,?,?,?)",
+            (new_uuid, nname, interaction.user.id, nname.lower(), now_iso, now_iso),
+        )
+
+    # Re-link the displaced player with the new name
+    await DB.execute(
+        "UPDATE access SET discord_id=?, linked=1, survival_access=1, identity_key=?, updated_at=? WHERE ign=? COLLATE NOCASE",
+        (interaction.user.id, nname.lower(), now_iso, nname),
+    )
+    # Restore server_access for survival
+    target_uuid = old_uuid or new_uuid
+    await DB.execute(
+        "INSERT INTO server_access (uuid, server, access, updated_at) VALUES (?,?,1,?) "
+        "ON CONFLICT(uuid, server) DO UPDATE SET access=1, updated_at=excluded.updated_at",
+        (target_uuid, "survival", now_ts()),
+    )
+
+    # Mark the claim as resolved
+    await DB.execute(
+        "UPDATE premium_claims SET status='resolved' WHERE id=?",
+        (claim["id"],),
+    )
+    await DB.commit()
+
+    # Queue rename_player action for Paper-side migration
+    try:
+        await enqueue_action(
+            "paper",
+            "rename_player",
+            {
+                "old_name": old_name,
+                "new_name": nname,
+                "old_uuid": old_uuid or "",
+                "new_uuid": new_uuid,
+            },
+            created_by=interaction.user.id,
+        )
+    except Exception as e:
+        print(f"[Orbis] rename_player action enqueue failed: {e!r}")
+
+    await audit(
+        interaction.user.id,
+        "rename",
+        {"old_name": old_name, "new_name": nname, "old_uuid": old_uuid, "new_uuid": new_uuid},
+        True,
+    )
+
+    await followup_ephemeral(
+        interaction,
+        ui_md_card(
+            f"✏️ **Rename**",
+            [
+                f"**old_name:** {ui_code(old_name)}",
+                f"**new_name:** {ui_code(nname)}",
+                f"**status:** {ui_code('renamed — re-link complete')}",
+                f"**hint:** you can now reconnect to the server as {ui_code(nname)}",
+            ],
+        ),
+    )
+
+
+# ============================================================
 # Discord: Orbis admin / server control
 # ============================================================
 
@@ -5908,6 +6179,30 @@ async def post_access_check(request: Request):
     maint_allowed = (await is_uuid_maintenance_allowed(u)) if maint else False
     allowed = bool(maint_allowed) if maint else bool(base_allowed)
     return {"uuid": u, "server": s, "allowed": allowed, "base_allowed": bool(base_allowed), "maintenance": maint, "maintenance_allowed": bool(maint_allowed), "requires_link": bool(pol.get('requires_link')), "requires_access": bool(pol.get('requires_access'))}
+
+# Phase 6B: identity_key-based access lookup (mirrors /access/{server}/{uuid} but uses identity_key)
+@api.get("/access/by-identity/{identity_key}/{server}")
+async def get_access_by_identity(request: Request, identity_key: str, server: str):
+    require_scope(request, "access:read")
+    require_server_binding(request, server)
+    s = normalize_server(server)
+    ik = identity_key.strip().lower()
+    if not s or not ik:
+        raise HTTPException(400, "Invalid server or identity_key")
+    assert DB is not None
+    # Look up by identity_key to resolve uuid
+    row = await db_fetchone("SELECT uuid FROM access WHERE identity_key=?", (ik,))
+    if row:
+        u = normalize_uuid(row["uuid"])
+        pol = await get_policy(s)
+        base_allowed = await server_allowed(u, s)
+        maint = bool(pol.get('maintenance'))
+        maint_allowed = (await is_uuid_maintenance_allowed(u)) if maint else False
+        allowed = bool(maint_allowed) if maint else bool(base_allowed)
+        return {"identity_key": ik, "uuid": u, "server": s, "allowed": allowed, "base_allowed": bool(base_allowed), "maintenance": maint, "maintenance_allowed": bool(maint_allowed), "requires_link": bool(pol.get('requires_link')), "requires_access": bool(pol.get('requires_access'))}
+    # Not found
+    pol = await get_policy(s)
+    return {"identity_key": ik, "uuid": None, "server": s, "allowed": False, "base_allowed": False, "maintenance": bool(pol.get('maintenance')), "maintenance_allowed": False, "requires_link": bool(pol.get('requires_link')), "requires_access": bool(pol.get('requires_access'))}
 
 # Legacy endpoint (Velocity default)
 @api.get("/access/survival/{uuid}")
@@ -7234,6 +7529,7 @@ async def main():
     global HTTP
     await db_init()
     await db_init_social()
+    await migrate_identity_keys()
     reload_social_configs()
     load_tebex_map()
     load_tebex_policy()
