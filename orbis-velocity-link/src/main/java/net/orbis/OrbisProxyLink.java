@@ -25,7 +25,10 @@ import com.velocitypowered.api.proxy.server.RegisteredServer;
 import com.velocitypowered.api.scheduler.ScheduledTask;
 
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 
 import net.luckperms.api.LuckPerms;
 import net.luckperms.api.LuckPermsProvider;
@@ -121,6 +124,7 @@ public final class OrbisProxyLink {
     private int apiTimeoutSeconds;
     private boolean autoSendLinked;
     private String autoSendTarget;
+    private int autoSendDelayMs;
     private int reconnectGraceSeconds;
     private int retryBackoffMs;
     private int maxRetries;
@@ -136,6 +140,9 @@ public final class OrbisProxyLink {
 
     // Optional: grant a LuckPerms group when linking completes (proxy-level)
     private String linkGrantGroup;
+
+    // Discord invite URL (shown via /discord command and /link output)
+    private String discordInviteUrl;
 
     private String messagePrefix;
     private Map<String, String> messages = Map.of();
@@ -232,6 +239,7 @@ public final class OrbisProxyLink {
         loadConfig();
 
         proxy.getCommandManager().register("link", new LinkCommand());
+        proxy.getCommandManager().register("discord", new DiscordCommand());
         proxy.getCommandManager().register("survival", new SurvivalCommand());
         proxy.getCommandManager().register("maintenance", new MaintenanceCommand());
 
@@ -347,34 +355,39 @@ public final class OrbisProxyLink {
 
         Player player = event.getPlayer();
         UUID uuid = player.getUniqueId();
-        long now = System.currentTimeMillis();
 
-        CachedDecision cached = accessCache.get(uuid);
-        if (cached != null && cached.expiresAtMs() > now && cached.allowed()) {
-            queuePendingJoinIntent(uuid, autoSendTarget, 0, now);
-            retryPendingJoinIntents();
-            return;
-        }
+        // Delay auto-send to let the initial server connection fully establish
+        proxy.getScheduler().buildTask(this, () -> {
+            if (proxy.getPlayer(uuid).isEmpty()) return;
 
-        checkLinkStatusAsync(resolveIdentityEnvelope(uuid, player.getUsername())).whenComplete((linked, ex) -> {
-            if (ex != null || !Boolean.TRUE.equals(linked)) return;
+            long now = System.currentTimeMillis();
+            CachedDecision cached = accessCache.get(uuid);
+            if (cached != null && cached.expiresAtMs() > now && cached.allowed()) {
+                queuePendingJoinIntent(uuid, autoSendTarget, 0, now);
+                retryPendingJoinIntents();
+                return;
+            }
 
-            checkAccessAsync(resolveIdentityEnvelope(uuid, player.getUsername()), autoSendTarget).whenComplete((decision, accessEx) -> {
-                if (accessEx != null || decision == null) return;
+            checkLinkStatusAsync(resolveIdentityEnvelope(uuid, player.getUsername())).whenComplete((linked, ex) -> {
+                if (ex != null || !Boolean.TRUE.equals(linked)) return;
 
-                int ttl = decision.allowed() ? accessCacheSeconds : accessNegativeCacheSeconds;
-                if (decision.maintenance()) ttl = Math.min(ttl, 5);
-                putAccessCache(uuid, decision.allowed(), decision.maintenance(), ttl);
+                checkAccessAsync(resolveIdentityEnvelope(uuid, player.getUsername()), autoSendTarget).whenComplete((decision, accessEx) -> {
+                    if (accessEx != null || decision == null) return;
 
-                if (!decision.allowed() || decision.maintenance()) return;
+                    int ttl = decision.allowed() ? accessCacheSeconds : accessNegativeCacheSeconds;
+                    if (decision.maintenance()) ttl = Math.min(ttl, 5);
+                    putAccessCache(uuid, decision.allowed(), decision.maintenance(), ttl);
 
-                proxy.getScheduler().buildTask(this, () -> {
-                    if (proxy.getPlayer(uuid).isEmpty()) return;
-                    queuePendingJoinIntent(uuid, autoSendTarget, 0, System.currentTimeMillis());
-                    retryPendingJoinIntents();
-                }).schedule();
+                    if (!decision.allowed() || decision.maintenance()) return;
+
+                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                        if (proxy.getPlayer(uuid).isEmpty()) return;
+                        queuePendingJoinIntent(uuid, autoSendTarget, 0, System.currentTimeMillis());
+                        retryPendingJoinIntents();
+                    }).schedule();
+                });
             });
-        });
+        }).delay(autoSendDelayMs, TimeUnit.MILLISECONDS).schedule();
     }
 
 
@@ -453,6 +466,7 @@ public final class OrbisProxyLink {
             apiTimeout = Duration.ofSeconds(Math.max(2, apiTimeoutSeconds));
             autoSendLinked = Boolean.TRUE.equals(toml.getBoolean("auto_send_linked", true));
             autoSendTarget = toml.getString("auto_send_target", survivalServer);
+            autoSendDelayMs = (int) Math.max(0, Math.min(10000, toml.getLong("auto_send_delay_ms", 1500L)));
             reconnectGraceSeconds = Math.toIntExact(toml.getLong("reconnect_grace_seconds", 90L));
             retryBackoffMs = Math.toIntExact(toml.getLong("retry_backoff_ms", 1500L));
             maxRetries = Math.toIntExact(toml.getLong("max_retries", 8L));
@@ -472,6 +486,7 @@ public final class OrbisProxyLink {
             maintenanceModePath = toml.getString("maintenance_mode_path", "/maintenance/mode");
             maintenanceManagePermission = toml.getString("maintenance_manage_permission", "orbis.maintenance.manage");
             linkGrantGroup = toml.getString("link_grant_group", "memberplus");
+            discordInviteUrl = toml.getString("discord_invite_url", "");
 
             // Social (optional)
             enableSocial = Boolean.TRUE.equals(toml.getBoolean("enable_social", true));
@@ -905,9 +920,24 @@ public final class OrbisProxyLink {
                         return;
                     }
 
-                    p.get().sendMessage(Component.text(msg("link_code", "🔗 Link Code: {code}", Map.of("code", code)), NamedTextColor.GOLD));
-                    p.get().sendMessage(Component.text(msg("link_discord_cmd", "In Discord, run: /link {code}", Map.of("code", code)), NamedTextColor.GRAY));
-                    p.get().sendMessage(Component.text(msg("link_waiting_confirm", "You will get a confirmation here once linked."), NamedTextColor.GRAY));
+                    p.get().sendMessage(Component.text(msg("link_code", "🔗 Link Code: ", Map.of()), NamedTextColor.GOLD)
+                            .append(Component.text(code, NamedTextColor.YELLOW)
+                                    .decorate(TextDecoration.UNDERLINED)
+                                    .clickEvent(ClickEvent.copyToClipboard(code))
+                                    .hoverEvent(HoverEvent.showText(Component.text("Click to copy code", NamedTextColor.GRAY)))));
+                    p.get().sendMessage(Component.text("📋 Discord command: ", NamedTextColor.GRAY)
+                            .append(Component.text("/link " + code, NamedTextColor.WHITE)
+                                    .decorate(TextDecoration.UNDERLINED)
+                                    .clickEvent(ClickEvent.copyToClipboard("/link " + code))
+                                    .hoverEvent(HoverEvent.showText(Component.text("Click to copy command", NamedTextColor.GRAY)))));
+                    if (discordInviteUrl != null && !discordInviteUrl.isBlank()) {
+                        p.get().sendMessage(Component.text("📎 Join Discord: ", NamedTextColor.GOLD)
+                                .append(Component.text(discordInviteUrl, NamedTextColor.AQUA)
+                                        .decorate(TextDecoration.UNDERLINED)
+                                        .clickEvent(ClickEvent.openUrl(discordInviteUrl))
+                                        .hoverEvent(HoverEvent.showText(Component.text("Click to open in browser", NamedTextColor.GRAY)))));
+                    }
+                    p.get().sendMessage(Component.text(msg("link_waiting_confirm", "⏳ You will get a confirmation here once linked."), NamedTextColor.GRAY));
 
                     startPollingForAccess(uuid);
                 }).schedule();
@@ -917,6 +947,33 @@ public final class OrbisProxyLink {
 
     // =========================
     
+    // =========================
+    // COMMAND: /discord
+    // =========================
+
+    private final class DiscordCommand implements SimpleCommand {
+        @Override
+        public void execute(Invocation invocation) {
+            CommandSource src = invocation.source();
+            if (!(src instanceof Player player)) {
+                src.sendMessage(Component.text(msg("players_only", "Players only."), NamedTextColor.RED));
+                return;
+            }
+            if (discordInviteUrl == null || discordInviteUrl.isBlank()) {
+                player.sendMessage(Component.text(msg("discord_not_configured", "Discord link is not configured."), NamedTextColor.RED));
+                return;
+            }
+            player.sendMessage(Component.text("🟣 Join our Discord Server", NamedTextColor.LIGHT_PURPLE)
+                    .decorate(TextDecoration.BOLD)
+                    .clickEvent(ClickEvent.openUrl(discordInviteUrl))
+                    .hoverEvent(HoverEvent.showText(Component.text("Click to open in browser", NamedTextColor.GRAY))));
+            player.sendMessage(Component.text("   " + discordInviteUrl, NamedTextColor.AQUA)
+                    .decorate(TextDecoration.UNDERLINED)
+                    .clickEvent(ClickEvent.copyToClipboard(discordInviteUrl))
+                    .hoverEvent(HoverEvent.showText(Component.text("Click to copy link", NamedTextColor.GRAY))));
+        }
+    }
+
     // =========================
     // COMMAND: /friend
     // =========================

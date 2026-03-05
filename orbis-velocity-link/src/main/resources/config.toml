@@ -60,6 +60,13 @@ maintenance_bypass_permission = "orbis.maintenance.bypass"
 # Set to "" to disable.
 link_grant_group = "memberplus"
 
+# Discord server invite URL (shown to players via /discord command and /link output)
+discord_invite_url = ""
+
+# Delay (ms) before auto-sending linked players from hub/limbo to target server.
+# Allows the initial server connection to fully establish before transfer.
+auto_send_delay_ms = 1500
+
 
 # Maintenance control (two-way): used by /maintenance in-game (Velocity) to toggle Orbis Cloud maintenance mode.
 maintenance_mode_path = "/maintenance/mode"
