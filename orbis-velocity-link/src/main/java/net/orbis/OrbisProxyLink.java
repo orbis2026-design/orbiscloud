@@ -59,6 +59,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Comparator;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -256,6 +257,7 @@ public final class OrbisProxyLink {
     // Phase 1: auth type cache (username -> cached auth decision)
     private record CachedAuthType(String authType, String premiumUuid, long expiresAtMs) {}
     private final Map<String, CachedAuthType> authTypeCache = new ConcurrentHashMap<>();
+    private int authCacheMaxSize;
 
     // Phase 3: verified players (passed all auth) and pending challenge tracking
     private final Set<UUID> verifiedPlayers = ConcurrentHashMap.newKeySet();
@@ -309,6 +311,11 @@ public final class OrbisProxyLink {
         }
 
         startServerAvailabilityWatch();
+
+        // Auth cache maintenance — periodic eviction of expired entries and hard cap enforcement
+        proxy.getScheduler().buildTask(this, this::pruneAuthTypeCache)
+                .repeat(60, TimeUnit.SECONDS)
+                .schedule();
 
         proxy.getConsoleCommandSource().sendMessage(Component.text("[OrbisProxyLink] Loaded v1.2.0", NamedTextColor.GREEN));
     }
@@ -823,6 +830,21 @@ public final class OrbisProxyLink {
 
 
 
+    private void pruneAuthTypeCache() {
+        long now = System.currentTimeMillis();
+        // Remove expired entries
+        authTypeCache.entrySet().removeIf(e -> e.getValue().expiresAtMs() <= now);
+        // Hard cap eviction — remove oldest entries when size exceeds limit
+        if (authTypeCache.size() > authCacheMaxSize) {
+            authTypeCache.entrySet().stream()
+                    .sorted(Comparator.comparingLong(e -> e.getValue().expiresAtMs()))
+                    .limit(authTypeCache.size() - authCacheMaxSize)
+                    .map(Map.Entry::getKey)
+                    .toList()
+                    .forEach(authTypeCache::remove);
+        }
+    }
+
     private void refreshServersCsv() {
         try {
             String csv = proxy.getAllServers().stream()
@@ -931,6 +953,7 @@ public final class OrbisProxyLink {
             authResolvePath = toml.getString("auth_resolve_path", "/api/auth/resolve");
             bedrockPrefix = toml.getString("bedrock_prefix", ".");
             authCacheTtlSeconds = Math.toIntExact(toml.getLong("auth_cache_ttl_seconds", 600L));
+            authCacheMaxSize = Math.toIntExact(toml.getLong("auth_cache_max_size", 10000L));
 
             // Phase 3: 2FA challenge
             authChallengePath = toml.getString("auth_challenge_path", "/api/auth/challenge");

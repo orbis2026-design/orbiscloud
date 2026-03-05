@@ -36,4 +36,5 @@ See `CONFIG.md` for key rotation and least-privilege guidance.
 
 ## Cross-service docs
 - Root docs index: `docs/DOCUMENTATION_INDEX.md`
-- Offline/cracked migration runbook: `docs/OFFLINE_MODE_MIGRATION.md`
+- Hybrid auth implementation (all 7 phases): `docs/HYBRID_AUTH_ROADMAP.md`
+- Offline/cracked migration reference (completed): `docs/OFFLINE_MODE_MIGRATION.md`

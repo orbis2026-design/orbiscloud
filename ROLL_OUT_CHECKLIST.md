@@ -56,6 +56,18 @@
 - [ ] Observe action queue creation.
 - [ ] Observe paper-agent execution and ACK.
 
+## Hybrid Auth Validation
+- [ ] Java Premium player connects → verified via Mojang auth (`forceOnlineMode`).
+- [ ] Bedrock/Geyser player connects with prefix → Floodgate spoof detection passes.
+- [ ] Cracked player connects → Discord 2FA challenge is delivered and functional.
+- [ ] Cracked player with cached IP session → auto-approved without Discord DM.
+- [ ] Unlinked cracked player → held in limbo, can only use `/link`, `/discord`, `/survival`.
+- [ ] `/premium claim` Discord slash command is functional.
+- [ ] Chat signature stripping active (`strip_chat_signatures=true`).
+- [ ] `identity_key` dual-write active on access table (verify via DB inspection).
+- [ ] Auth resolve endpoint (`/api/auth/resolve`) responds within SLO.
+- [ ] Mojang API fallback handles 429/timeout with fail-closed rejection.
+
 ## Regression checks for reported issues
 - [ ] Bot service unit starts clean (no `203/EXEC`).
 - [ ] `git pull` does not overwrite production env (externalized env + `.gitignore` policy).

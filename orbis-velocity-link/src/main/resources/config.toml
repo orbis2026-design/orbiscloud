@@ -84,6 +84,8 @@ floodgate_enabled = true
 auth_resolve_path = "/api/auth/resolve"
 bedrock_prefix = "."
 auth_cache_ttl_seconds = 600
+# Hard cap on auth cache entries to prevent unbounded memory growth under bot/scanner floods.
+auth_cache_max_size = 10000
 
 # Phase 3: Discord 2FA challenge for cracked players
 auth_challenge_path = "/api/auth/challenge"

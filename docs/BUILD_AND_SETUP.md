@@ -1,6 +1,6 @@
 # Build and Setup (Production-Oriented)
 
-> Note: the repository is currently in active development. Treat this as a hardened setup baseline and pair it with `docs/OFFLINE_MODE_MIGRATION.md` for upcoming offline/cracked migration work.
+> Note: the repository is in active production. The offline/cracked identity migration is complete — see `docs/HYBRID_AUTH_ROADMAP.md` and `docs/OFFLINE_MODE_MIGRATION.md` for reference. For hybrid auth config requirements, see the velocity-link setup section below and `docs/CONFIG_KNOBS.md`.
 
 ## 1) Prerequisites
 - Java 21 (Velocity + Paper plugins).
@@ -51,6 +51,12 @@ cd orbis-velocity-link
 ```
 Use only this canonical Java 21 module path for CI/release builds. Ignore anything under `orbis-velocity-link/archive/`.
 Deploy resulting jar into Velocity `plugins/` and configure `config.toml` with Cloud URL/key/secret.
+
+**Hybrid auth requirements** (all three player categories — Java Premium, Bedrock/Geyser, Cracked/Offline):
+- Set `identity_mode = "canonical"` and `offline_identity_strategy = "name_lower"` in `config.toml`.
+- Set `floodgate_enabled = true` if Geyser/Floodgate is installed.
+- Set `strip_chat_signatures = true` (default) and ensure `enforce-secure-profile=false` in `paper-global.yml` on all backend servers to allow unsigned chat from cracked players.
+- Configure `auth_resolve_path`, `auth_challenge_path`, and `auth_cache_max_size` as needed (see `docs/CONFIG_KNOBS.md`).
 
 ## 5) orbis-paper-agent setup
 ```bash
