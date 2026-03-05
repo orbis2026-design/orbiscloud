@@ -1165,6 +1165,23 @@ async def db_init() -> None:
     CREATE INDEX IF NOT EXISTS idx_tebex_fulfill_event
         ON tebex_fulfillments(event_id);
 
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+        username TEXT NOT NULL,
+        ip_address TEXT NOT NULL,
+        approved_at TEXT NOT NULL,
+        challenge_id TEXT,
+        PRIMARY KEY (username, ip_address)
+    );
+
+    CREATE TABLE IF NOT EXISTS auth_challenges (
+        username TEXT PRIMARY KEY,
+        challenge_id TEXT NOT NULL,
+        ip_address TEXT,
+        discord_id INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+    );
+
     """)
 
     # ----------------------------
@@ -4692,6 +4709,124 @@ class GiveawayView(discord.ui.View):
 
         await run_safe(interaction, "Giveaway enter", _do(), 8.0)
 
+class AuthChallengeView(discord.ui.View):
+    """Phase 3 – Discord 2FA: Interactive approve/deny buttons sent via DM."""
+
+    def __init__(self, username: str, challenge_id: str, ip_address: str):
+        super().__init__(timeout=300)  # 5 minute timeout
+        self.username = username
+        self.challenge_id = challenge_id
+        self.ip_address = ip_address
+
+    @discord.ui.button(label="✅ Approve Login", style=discord.ButtonStyle.green)
+    async def approve(self, interaction: discord.Interaction, button: discord.ui.Button):
+        assert DB is not None
+        # Verify the challenge is still active (orphan mitigation)
+        row = await db_fetchone(
+            "SELECT challenge_id, status FROM auth_challenges WHERE LOWER(username)=?",
+            (self.username.lower(),),
+        )
+        if not row or row["challenge_id"] != self.challenge_id:
+            await interaction.response.send_message("⚠ This challenge has expired or been replaced.", ephemeral=True)
+            self.stop()
+            return
+        if row["status"] != "pending":
+            await interaction.response.send_message(f"ℹ Challenge already {row['status']}.", ephemeral=True)
+            self.stop()
+            return
+
+        # Mark approved
+        await DB.execute(
+            "UPDATE auth_challenges SET status='approved' WHERE LOWER(username)=? AND challenge_id=?",
+            (self.username.lower(), self.challenge_id),
+        )
+        # Update IP session cache
+        await DB.execute(
+            "INSERT OR REPLACE INTO auth_sessions (username, ip_address, approved_at, challenge_id) VALUES (?,?,?,?)",
+            (self.username.lower(), self.ip_address, utcnow().isoformat(), self.challenge_id),
+        )
+        await DB.commit()
+
+        # Fire webhook to Velocity to release the player
+        try:
+            proxy_url = _env("PROXY_WEBHOOK_URL", "")
+            if proxy_url:
+                assert HTTP is not None
+                payload = {"username": self.username, "challenge_id": self.challenge_id, "action": "approve"}
+                sig_body = json.dumps(payload).encode()
+                ts = str(int(time.time()))
+                nonce = secrets.token_hex(16)
+                body_hash = sha256_hex(sig_body)
+                canon = f"{ts}.{nonce}.POST./proxy/release.{body_hash}"
+                shared_secret = _env("API_SHARED_SECRET", "")
+                sig = hmac_hex(shared_secret, canon)
+                headers = {
+                    "Content-Type": "application/json",
+                    "X-Orbis-Ts": ts,
+                    "X-Orbis-Nonce": nonce,
+                    "X-Orbis-Sig": sig,
+                }
+                await HTTP.post(f"{proxy_url}/proxy/release", content=sig_body, headers=headers, timeout=5.0)
+        except Exception as e:
+            print(f"[Orbis] auth approve webhook failed for {self.username}: {e!r}")
+
+        await interaction.response.edit_message(
+            embed=discord.Embed(title="✅ Login Approved", description=f"**{self.username}** has been approved.", color=discord.Color.green()),
+            view=None,
+        )
+        self.stop()
+
+    @discord.ui.button(label="❌ Deny & Kick", style=discord.ButtonStyle.red)
+    async def deny(self, interaction: discord.Interaction, button: discord.ui.Button):
+        assert DB is not None
+        row = await db_fetchone(
+            "SELECT challenge_id, status FROM auth_challenges WHERE LOWER(username)=?",
+            (self.username.lower(),),
+        )
+        if not row or row["challenge_id"] != self.challenge_id:
+            await interaction.response.send_message("⚠ This challenge has expired or been replaced.", ephemeral=True)
+            self.stop()
+            return
+        if row["status"] != "pending":
+            await interaction.response.send_message(f"ℹ Challenge already {row['status']}.", ephemeral=True)
+            self.stop()
+            return
+
+        await DB.execute(
+            "UPDATE auth_challenges SET status='denied' WHERE LOWER(username)=? AND challenge_id=?",
+            (self.username.lower(), self.challenge_id),
+        )
+        await DB.commit()
+
+        # Fire webhook to Velocity to kick the player
+        try:
+            proxy_url = _env("PROXY_WEBHOOK_URL", "")
+            if proxy_url:
+                assert HTTP is not None
+                payload = {"username": self.username, "challenge_id": self.challenge_id, "action": "deny"}
+                sig_body = json.dumps(payload).encode()
+                ts = str(int(time.time()))
+                nonce = secrets.token_hex(16)
+                body_hash = sha256_hex(sig_body)
+                canon = f"{ts}.{nonce}.POST./proxy/release.{body_hash}"
+                shared_secret = _env("API_SHARED_SECRET", "")
+                sig = hmac_hex(shared_secret, canon)
+                headers = {
+                    "Content-Type": "application/json",
+                    "X-Orbis-Ts": ts,
+                    "X-Orbis-Nonce": nonce,
+                    "X-Orbis-Sig": sig,
+                }
+                await HTTP.post(f"{proxy_url}/proxy/release", content=sig_body, headers=headers, timeout=5.0)
+        except Exception as e:
+            print(f"[Orbis] auth deny webhook failed for {self.username}: {e!r}")
+
+        await interaction.response.edit_message(
+            embed=discord.Embed(title="❌ Login Denied", description=f"**{self.username}** has been kicked.", color=discord.Color.red()),
+            view=None,
+        )
+        self.stop()
+
 @giveaway.command(name="start", description="Start a giveaway (staff)")
 @app_commands.describe(channel="Channel to post the giveaway", duration="Duration like 10m, 2h", winners="Number of winners", prize="Prize text", required_role="Role required to enter (optional)", blocked_role="Role blocked from entering (optional)", min_account_age_days="Minimum account age in days (optional)")
 async def giveaway_start(interaction: discord.Interaction, channel: discord.TextChannel, duration: str, winners: int, prize: str, required_role: discord.Role | None = None, blocked_role: discord.Role | None = None, min_account_age_days: int = 0):
@@ -5589,6 +5724,132 @@ async def security_middleware(request: Request, call_next):
 @api.get("/health")
 async def health():
     return {"ok": True, "ts": now_ts()}
+
+
+@api.post("/api/auth/resolve")
+async def auth_resolve(request: Request):
+    """
+    Phase 1 – Hybrid Auth: resolve a connecting username into an auth type.
+
+    Returns:
+      auth_type: "premium" | "cracked" | "bedrock" | "unknown"
+      uuid:      Mojang UUID (if premium), null otherwise
+      source:    How the decision was made (cache, mojang, db, prefix)
+    """
+    require_scope(request, "auth:resolve")
+    body = await request.json()
+    username = str(body.get("username", "")).strip()
+    if not username:
+        raise HTTPException(400, "username required")
+
+    # Bedrock prefix check (Floodgate convention: names start with '.')
+    bedrock_prefix = str(body.get("bedrock_prefix", "."))
+    if username.startswith(bedrock_prefix):
+        return {"auth_type": "bedrock", "uuid": None, "source": "prefix"}
+
+    # Check if already known in the access table (linked players have a known auth type)
+    assert DB is not None
+    row = await db_fetchone(
+        "SELECT uuid, linked FROM access WHERE LOWER(ign)=?",
+        (username.lower(),),
+    )
+
+    # Check mc_cache for a prior Mojang lookup
+    name_result, uuid_result, mc_source = await mc_lookup_name(username)
+
+    if uuid_result and mc_source in ("cache", "mojang"):
+        # Mojang returned a valid UUID => premium account
+        return {"auth_type": "premium", "uuid": uuid_result, "source": mc_source}
+
+    if mc_source == "not_found":
+        # Mojang says no such premium account => cracked
+        return {"auth_type": "cracked", "uuid": None, "source": "mojang"}
+
+    if mc_source in ("timeout", "error") or mc_source.startswith("http_"):
+        # Mojang unreachable or errored. Check if we have a cached DB record.
+        if row:
+            # We have a prior record – use the cached auth type from mc_cache
+            cached_row = await db_fetchone(
+                "SELECT uuid, source FROM mc_cache WHERE key=?",
+                (f"name:{username.lower()}",),
+            )
+            if cached_row and cached_row["uuid"]:
+                return {"auth_type": "premium", "uuid": cached_row["uuid"], "source": "db_fallback"}
+            elif cached_row and cached_row["source"] == "not_found":
+                return {"auth_type": "cracked", "uuid": None, "source": "db_fallback"}
+
+        # Fail closed: unknown player + Mojang unreachable = reject
+        return {"auth_type": "unknown", "uuid": None, "source": mc_source}
+
+    # Fallback: fail closed
+    return {"auth_type": "unknown", "uuid": None, "source": mc_source or "unknown"}
+
+
+@api.post("/api/auth/challenge")
+async def auth_challenge(request: Request):
+    """
+    Phase 3 – Discord 2FA Challenge: initiate a login approval challenge for a cracked player.
+
+    Body: {username, ip_address, challenge_id}
+    Returns: {ok, status, challenge_id}
+    """
+    require_scope(request, "auth:challenge")
+    body = await request.json()
+    username = str(body.get("username", "")).strip()
+    ip_address = str(body.get("ip_address", "")).strip()
+    challenge_id = str(body.get("challenge_id", "")).strip()
+
+    if not username or not challenge_id:
+        raise HTTPException(400, "username and challenge_id required")
+
+    # Look up the linked Discord account for this player
+    assert DB is not None
+    row = await db_fetchone(
+        "SELECT uuid, discord_id, linked FROM access WHERE LOWER(ign)=? AND linked=1",
+        (username.lower(),),
+    )
+    if not row or not row["discord_id"]:
+        return {"ok": False, "status": "not_linked", "challenge_id": challenge_id}
+
+    discord_id = int(row["discord_id"])
+
+    # Check IP session cache (12h TTL)
+    session_row = await db_fetchone(
+        "SELECT approved_at FROM auth_sessions WHERE LOWER(username)=? AND ip_address=?",
+        (username.lower(), ip_address),
+    )
+    if session_row:
+        try:
+            approved_at = datetime.fromisoformat(session_row["approved_at"])
+        except (ValueError, TypeError):
+            approved_at = None
+        if approved_at and utcnow() - approved_at < timedelta(hours=12):
+            return {"ok": True, "status": "auto_approved", "challenge_id": challenge_id}
+
+    # Store the pending challenge
+    await DB.execute(
+        "INSERT OR REPLACE INTO auth_challenges (username, challenge_id, ip_address, discord_id, created_at, status) VALUES (?,?,?,?,?,?)",
+        (username.lower(), challenge_id, ip_address, discord_id, utcnow().isoformat(), "pending"),
+    )
+    await DB.commit()
+
+    # Send Discord DM with interactive buttons
+    try:
+        user = await bot.fetch_user(discord_id)
+        if user:
+            view = AuthChallengeView(username, challenge_id, ip_address)
+            embed = discord.Embed(
+                title="🔐 Login Approval Required",
+                description=f"**{username}** is trying to log in from IP `{ip_address}`.\n\nDid you authorize this login?",
+                color=discord.Color.orange(),
+            )
+            embed.set_footer(text=f"Challenge: {challenge_id}")
+            await user.send(embed=embed, view=view)
+            return {"ok": True, "status": "challenge_sent", "challenge_id": challenge_id}
+    except Exception as e:
+        print(f"[Orbis] auth challenge DM failed for {username} (discord_id={discord_id}): {e!r}")
+
+    return {"ok": False, "status": "dm_failed", "challenge_id": challenge_id}
 
 
 
