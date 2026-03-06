@@ -12,6 +12,7 @@ import hashlib
 import uuid as uuid_module
 import hmac
 import json
+import logging
 import os
 import random
 import re
@@ -6107,8 +6108,10 @@ async def auth_challenge(request: Request):
     await DB.commit()
 
     # Send Discord DM with interactive buttons
+    # Prefer guild member lookup (reliable DM context) over global fetch
     try:
-        user = await bot.fetch_user(discord_id)
+        guild = bot.get_guild(GUILD_ID) if GUILD_ID else None
+        user = (guild.get_member(discord_id) if guild else None) or await bot.fetch_user(discord_id)
         if user:
             view = AuthChallengeView(username, challenge_id, ip_address)
             embed = discord.Embed(
@@ -6120,9 +6123,11 @@ async def auth_challenge(request: Request):
             await user.send(embed=embed, view=view)
             return {"ok": True, "status": "challenge_sent", "challenge_id": challenge_id}
     except Exception as e:
-        print(f"[Orbis] auth challenge DM failed for {username} (discord_id={discord_id}): {e!r}")
+        logging.warning("[Orbis] auth challenge DM failed for %s (discord_id=%s): %s", username, discord_id, repr(e))
+        return {"ok": False, "status": "dm_failed", "challenge_id": challenge_id, "dm_error": repr(e)}
 
-    return {"ok": False, "status": "dm_failed", "challenge_id": challenge_id}
+    logging.warning("[Orbis] auth challenge DM failed for %s (discord_id=%s): user not found", username, discord_id)
+    return {"ok": False, "status": "dm_failed", "challenge_id": challenge_id, "dm_error": "user_not_found"}
 
 
 @api.get("/api/auth/challenge/status/{challenge_id}")
