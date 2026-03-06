@@ -18,6 +18,7 @@ Transitioning from the legacy online-only auth setup to the fully-deployed Hybri
 | Chat signatures | Unmanaged | Proxy-level strip/normalize (`strip_chat_signatures = true`) |
 | Spoof detection | None | Phase 2 Floodgate spoof kick |
 | Premium name takeover | Manual | `/premium claim` Discord slash command + `.dat` migration |
+| Webhook delivery | Polling-only (3s delay) | Push webhook server in Velocity plugin (`webhook_enabled`) |
 
 ---
 
@@ -33,6 +34,9 @@ Verify ALL of the following BEFORE starting the migration:
 6. Confirm Geyser/Floodgate is installed on Velocity if Bedrock players are expected.
 7. Confirm orbis-web is live and healthy (`pnpm start` with `pnpm prisma:deploy` gate passing).
 8. Confirm `orbis-tebex-storefront` is no longer running and its DNS/traffic has been pointed to `orbis-web`.
+9. Confirm `PROXY_WEBHOOK_URL` is set in orbis-bot `.env` if Velocity and orbis-bot are on separate hosts (`webhook_enabled=true` required in `config.toml`).
+10. Confirm firewall on Velocity host allows inbound TCP on `webhook_listen_port` (default 25575) from orbis-bot host only.
+11. Confirm orbis-bot's `GUILD_ID` env var is set (required for reliable Discord DM delivery to server members).
 
 ---
 
@@ -67,6 +71,14 @@ ALLOW_LEGACY_SIG=false
 # These should already exist; verify values are correct:
 ORBIS_KEYRING_JSON=...  # must include OrbisPaperAgent, storefront, and web keys with correct scopes
 DB_PATH=/path/to/orbis.db
+
+# Webhook: URL Velocity plugin listens on — required for push approve/deny (remote host setup)
+# Leave blank to use polling-only mode (adds up to challenge_poll_seconds latency on approve/deny)
+# Note: the webhook server uses plain HTTP. Use a reverse proxy (e.g., nginx) if HTTPS is required.
+PROXY_WEBHOOK_URL=http://your-velocity-host.example.com:25575
+
+# Guild ID — required for reliable Discord DM delivery to server members
+GUILD_ID=YOUR_DISCORD_GUILD_ID
 
 # Tebex controls — if migrating away from tebex, these can be removed or kept as no-ops:
 # TEBEX_WEBHOOK_SECRET=...
@@ -121,6 +133,16 @@ challenge_timeout_seconds = 300
 limbo_server = "limbo"
 allowed_limbo_commands = "link,discord,survival"
 strip_chat_signatures = true
+
+# Inbound webhook server — receives POST /proxy/release from orbis-bot
+# Set webhook_enabled=true when orbis-bot is on a remote host
+webhook_enabled = false
+webhook_listen_host = "0.0.0.0"
+webhook_listen_port = 25575
+
+# DM retry: if Discord DM delivery fails, retry up to this many times before giving up
+challenge_dm_retry_delay_seconds = 30
+challenge_dm_max_retries = 3
 ```
 
 **Rollback**: revert `config.toml` to the backed-up version.
@@ -263,8 +285,15 @@ curl -i http://127.0.0.1:8091/health
 | orbis-velocity-link `config.toml` | `limbo_server` | `limbo` | No | Must match Velocity backend name |
 | orbis-velocity-link `config.toml` | `allowed_limbo_commands` | `link,discord,survival` | No | |
 | orbis-velocity-link `config.toml` | `strip_chat_signatures` | `true` | ✅ | Required when `enforce-secure-profile=false` |
+| orbis-velocity-link `config.toml` | `webhook_enabled` | `false` | Recommended | Set `true` when orbis-bot is on a remote host |
+| orbis-velocity-link `config.toml` | `webhook_listen_host` | `0.0.0.0` | No | Bind address for inbound webhook server |
+| orbis-velocity-link `config.toml` | `webhook_listen_port` | `25575` | No | Port for `POST /proxy/release` from orbis-bot |
+| orbis-velocity-link `config.toml` | `challenge_dm_retry_delay_seconds` | `30` | No | Seconds between DM retry attempts |
+| orbis-velocity-link `config.toml` | `challenge_dm_max_retries` | `3` | No | Max DM retry attempts before giving up |
 | orbis-bot `.env` | `REQUIRE_KEY_ID` | `true` | ✅ | Enforce keyring-based auth |
 | orbis-bot `.env` | `ALLOW_LEGACY_SIG` | `false` | ✅ | Disable legacy shared-secret fallback |
+| orbis-bot `.env` | `PROXY_WEBHOOK_URL` | (empty) | Recommended | Full URL to Velocity webhook server |
+| orbis-bot `.env` | `GUILD_ID` | (required) | ✅ | Discord guild ID for reliable member DM fetch |
 | Paper `paper-global.yml` | `enforce-secure-profile` | `true` (Paper default) | ✅ | Must be `false` for cracked players |
 
 ---
@@ -301,6 +330,11 @@ Note: the `identity_key` column on the `access` table is additive and safe; reve
 - [ ] `GET /health` on orbis-bot returns 200.
 - [ ] `GET /health` on orbis-host-agent returns 200.
 - [ ] orbis-paper-agent logs show no auth/signature errors.
+- [ ] Cracked player DM failure triggers retry (check Velocity console for `[OrbisProxyLink] DM failed for...` log with error detail).
+- [ ] Cracked player with `dm_failed` cannot reach survival via `/survival` or `ServerPreConnectEvent` (security gate active).
+- [ ] Approve button in Discord DM releases player instantly (not after polling delay) when `webhook_enabled=true`.
+- [ ] `POST /proxy/release` with invalid signature → 401 (webhook security).
+- [ ] `POST /proxy/release` with stale `challenge_id` → 409 (orphan mitigation).
 
 ---
 
@@ -312,3 +346,7 @@ Note: the `identity_key` column on the `access` table is additive and safe; reve
 - **Stale Discord DM buttons**: If a cracked player re-connects while a Discord DM challenge is still pending, the old buttons are automatically rendered inert (new `challenge_id` overwrites the old one). Instruct players not to click old DM buttons.
 - **Identity key back-fill gaps**: Players who have never Discord-linked will have `identity_key = NULL` in the `access` table. This is expected. They will be assigned an `identity_key` upon their next successful link.
 - **`orbis-web` Tebex webhook**: If `TEBEX_WEBHOOK_SECRET` is still configured in orbis-bot but no Tebex storefront is sending webhooks, this is harmless but should be cleaned up to avoid confusion.
+- **`webhook_enabled` and remote hosts**: When orbis-bot and Velocity are on separate hosts, `webhook_enabled` MUST be `true` and `PROXY_WEBHOOK_URL` MUST be set in orbis-bot `.env`, otherwise approve/deny button clicks take up to `challenge_poll_seconds` to take effect. Without the webhook, deny kicks are also delayed — the player is not immediately removed. The embedded webhook server uses plain HTTP; use a reverse proxy (e.g., nginx) in front if HTTPS is needed.
+- **Webhook port firewall**: `webhook_listen_port` (default 25575) must be open only to the orbis-bot host. Do not expose it to the public internet. Use firewall rules to restrict by source IP.
+- **DM retry and limbo timeout**: The DM retry loop (`challenge_dm_max_retries × challenge_dm_retry_delay_seconds`) must be less than `challenge_timeout_seconds` to avoid the player timing out before retries are exhausted. Default values (3 × 30s = 90s total retry window vs. 300s timeout) are safe.
+- **cracked_not_verified gate**: Cracked players who fail DM delivery are now blocked from reaching gated servers via both `ServerPreConnectEvent` and `/survival` until `verifiedPlayers` contains their UUID. They will remain in PicoLimbo until DM retry succeeds or they reconnect.

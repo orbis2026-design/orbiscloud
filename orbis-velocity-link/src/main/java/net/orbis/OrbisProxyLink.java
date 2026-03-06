@@ -178,6 +178,17 @@ public final class OrbisProxyLink {
     private int challengePollSeconds;
     private int challengeTimeoutSeconds;
 
+    // Phase 3: Inbound webhook server (receives POST /proxy/release from orbis-bot)
+    private com.sun.net.httpserver.HttpServer webhookServer;
+    private boolean webhookEnabled;
+    private String webhookListenHost;
+    private int webhookListenPort;
+
+    // Phase 3: DM retry loop
+    private int challengeDmRetryDelaySeconds;
+    private int challengeDmMaxRetries;
+    private final Map<UUID, Integer> challengeDmRetries = new ConcurrentHashMap<>();
+
     // Phase 4: Limbo command restriction
     private String limboServer;
     private Set<String> allowedLimboCommands;
@@ -317,6 +328,11 @@ public final class OrbisProxyLink {
                 .repeat(60, TimeUnit.SECONDS)
                 .schedule();
 
+        // Inbound webhook server — receives POST /proxy/release from orbis-bot
+        if (webhookEnabled) {
+            startWebhookServer();
+        }
+
         proxy.getConsoleCommandSource().sendMessage(Component.text("[OrbisProxyLink] Loaded v1.2.0", NamedTextColor.GREEN));
     }
 
@@ -353,6 +369,11 @@ public final class OrbisProxyLink {
             pendingIntentRetryTask = null;
         }
         pendingJoinIntents.clear();
+
+        if (webhookServer != null) {
+            try { webhookServer.stop(5); } catch (Exception ignored) {}
+            webhookServer = null;
+        }
     }
     // =========================
     // PHASE 1: PreLoginEvent Cryptographic Forking
@@ -584,6 +605,7 @@ public final class OrbisProxyLink {
         // Clean up Phase 1/3 state
         verifiedPlayers.remove(uuid);
         pendingChallenges.remove(uuid);
+        challengeDmRetries.remove(uuid);
         PollState challengePoll = challengePollTasks.remove(uuid);
         if (challengePoll != null) {
             try { challengePoll.task().cancel(); } catch (Exception ignored) {}
@@ -740,9 +762,35 @@ public final class OrbisProxyLink {
                     return;
                 }
 
-                // dm_failed or other
-                p.sendMessage(Component.text(msg("auth_challenge_dm_failed",
-                        "⚠ Could not send Discord DM. Make sure your DMs are open."), NamedTextColor.RED));
+                // dm_failed or other — log to console and start retry loop
+                String dmError = jsonStr(result, "dm_error", "unknown");
+                proxy.getConsoleCommandSource().sendMessage(Component.text(
+                        "[OrbisProxyLink] DM failed for " + username + " (discord_id lookup error): " + dmError,
+                        NamedTextColor.YELLOW));
+
+                int retryCount = challengeDmRetries.getOrDefault(uuid, 0);
+                if (retryCount < challengeDmMaxRetries) {
+                    challengeDmRetries.put(uuid, retryCount + 1);
+                    int attempt = retryCount + 1;
+                    p.sendMessage(Component.text(msg("auth_dm_retry",
+                            "⚠ Could not reach Discord. Retrying in {delay}s... ({attempt}/{max})",
+                            Map.of("delay", String.valueOf(challengeDmRetryDelaySeconds),
+                                   "attempt", String.valueOf(attempt),
+                                   "max", String.valueOf(challengeDmMaxRetries))),
+                            NamedTextColor.YELLOW));
+                    proxy.getScheduler().buildTask(OrbisProxyLink.this, () -> {
+                        if (proxy.getPlayer(uuid).isPresent()) {
+                            initiateChallengeAsync(uuid, username);
+                        } else {
+                            challengeDmRetries.remove(uuid);
+                        }
+                    }).delay(challengeDmRetryDelaySeconds, TimeUnit.SECONDS).schedule();
+                } else {
+                    challengeDmRetries.remove(uuid);
+                    p.sendMessage(Component.text(msg("auth_dm_failed_final",
+                            "⚠ Could not send Discord DM after multiple attempts. Please ensure your DMs are open and reconnect."),
+                            NamedTextColor.RED));
+                }
 
             }).schedule();
         });
@@ -843,6 +891,135 @@ public final class OrbisProxyLink {
                     .toList()
                     .forEach(authTypeCache::remove);
         }
+    }
+
+    // =========================
+    // INBOUND WEBHOOK SERVER (POST /proxy/release)
+    // =========================
+
+    private void startWebhookServer() {
+        try {
+            java.net.InetSocketAddress addr = new java.net.InetSocketAddress(webhookListenHost, webhookListenPort);
+            webhookServer = com.sun.net.httpserver.HttpServer.create(addr, 0);
+            webhookServer.createContext("/proxy/release", this::handleWebhookRelease);
+            webhookServer.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(2));
+            webhookServer.start();
+            proxy.getConsoleCommandSource().sendMessage(Component.text(
+                    "[OrbisProxyLink] Webhook server listening on " + webhookListenHost + ":" + webhookListenPort
+                            + " — orbis-bot PROXY_WEBHOOK_URL should point here.",
+                    NamedTextColor.GREEN));
+        } catch (Exception e) {
+            proxy.getConsoleCommandSource().sendMessage(Component.text(
+                    "[OrbisProxyLink] WARNING: Failed to start webhook server on port " + webhookListenPort + ": " + e.getMessage(),
+                    NamedTextColor.RED));
+        }
+    }
+
+    private void handleWebhookRelease(com.sun.net.httpserver.HttpExchange exchange) {
+        try {
+            // Only accept POST
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                sendWebhookResponse(exchange, 405, "{\"ok\":false,\"error\":\"method_not_allowed\"}");
+                return;
+            }
+
+            // Read request body
+            byte[] bodyBytes = exchange.getRequestBody().readAllBytes();
+
+            // Verify HMAC-v2 signature
+            String ts = exchange.getRequestHeaders().getFirst("X-Orbis-Ts");
+            String nonce = exchange.getRequestHeaders().getFirst("X-Orbis-Nonce");
+            String sig = exchange.getRequestHeaders().getFirst("X-Orbis-Sig");
+            if (ts == null || nonce == null || sig == null) {
+                sendWebhookResponse(exchange, 401, "{\"ok\":false,\"error\":\"missing_signature_headers\"}");
+                return;
+            }
+            String bodyHash = sha256Hex(bodyBytes);
+            String canon = ts + "." + nonce + ".POST./proxy/release." + bodyHash;
+            String expected = hmacHex(canon);
+            if (!expected.equals(sig)) {
+                sendWebhookResponse(exchange, 401, "{\"ok\":false,\"error\":\"invalid_signature\"}");
+                return;
+            }
+
+            // Parse JSON body
+            JsonObject body = JsonParser.parseString(new String(bodyBytes, StandardCharsets.UTF_8)).getAsJsonObject();
+            String username = jsonStr(body, "username", "");
+            String challengeId = jsonStr(body, "challenge_id", "");
+            String action = jsonStr(body, "action", "");
+
+            if (username.isBlank() || challengeId.isBlank() || action.isBlank()) {
+                sendWebhookResponse(exchange, 400, "{\"ok\":false,\"error\":\"missing_fields\"}");
+                return;
+            }
+
+            // Find the pending challenge by username
+            UUID targetUuid = null;
+            PendingChallenge pc = null;
+            for (Map.Entry<UUID, PendingChallenge> entry : pendingChallenges.entrySet()) {
+                if (entry.getValue().username().equalsIgnoreCase(username)) {
+                    targetUuid = entry.getKey();
+                    pc = entry.getValue();
+                    break;
+                }
+            }
+
+            if (pc == null || targetUuid == null) {
+                sendWebhookResponse(exchange, 409, "{\"ok\":false,\"error\":\"no_pending_challenge\"}");
+                return;
+            }
+
+            if (!pc.challengeId().equals(challengeId)) {
+                sendWebhookResponse(exchange, 409, "{\"ok\":false,\"error\":\"stale_challenge_id\"}");
+                return;
+            }
+
+            // Cancel the polling task for this UUID
+            PollState pollState = challengePollTasks.remove(targetUuid);
+            if (pollState != null) {
+                try { pollState.task().cancel(); } catch (Exception ignored) {}
+            }
+            pendingChallenges.remove(targetUuid);
+
+            final UUID finalUuid = targetUuid;
+            final String finalAction = action;
+            final String finalUsername = username;
+
+            proxy.getConsoleCommandSource().sendMessage(Component.text(
+                    "[OrbisProxyLink] Webhook: action=" + finalAction + " for username=" + finalUsername + " (challenge matched)",
+                    NamedTextColor.GRAY));
+
+            // Schedule on Velocity scheduler — must not call Velocity API from Netty handler thread
+            proxy.getScheduler().buildTask(this, () -> {
+                Optional<Player> playerOpt = proxy.getPlayer(finalUuid);
+                if (playerOpt.isEmpty()) return;
+                Player p = playerOpt.get();
+
+                if ("approve".equals(finalAction)) {
+                    verifiedPlayers.add(finalUuid);
+                    p.sendMessage(Component.text(msg("auth_approved", "✅ Login approved!"), NamedTextColor.GREEN));
+                    if (autoSendLinked) {
+                        refreshAccessAsync(finalUuid, autoSendTarget, true);
+                    }
+                } else if ("deny".equals(finalAction)) {
+                    p.disconnect(Component.text(msg("auth_denied", "❌ Login denied by account owner."), NamedTextColor.RED));
+                }
+            }).schedule();
+
+            sendWebhookResponse(exchange, 200, "{\"ok\":true}");
+        } catch (Exception e) {
+            try {
+                sendWebhookResponse(exchange, 500, "{\"ok\":false,\"error\":\"internal_error\"}");
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void sendWebhookResponse(com.sun.net.httpserver.HttpExchange exchange, int status, String body) throws Exception {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, bytes.length);
+        exchange.getResponseBody().write(bytes);
+        exchange.getResponseBody().close();
     }
 
     private void refreshServersCsv() {
@@ -960,6 +1137,15 @@ public final class OrbisProxyLink {
             authChallengeStatusPathTemplate = toml.getString("auth_challenge_status_path_template", "/api/auth/challenge/status/{challenge_id}");
             challengePollSeconds = Math.toIntExact(toml.getLong("challenge_poll_seconds", 3L));
             challengeTimeoutSeconds = Math.toIntExact(toml.getLong("challenge_timeout_seconds", 300L));
+
+            // Phase 3: Inbound webhook server
+            webhookEnabled = Boolean.TRUE.equals(toml.getBoolean("webhook_enabled", false));
+            webhookListenHost = toml.getString("webhook_listen_host", "0.0.0.0");
+            webhookListenPort = Math.toIntExact(toml.getLong("webhook_listen_port", 25575L));
+
+            // Phase 3: DM retry
+            challengeDmRetryDelaySeconds = Math.toIntExact(toml.getLong("challenge_dm_retry_delay_seconds", 30L));
+            challengeDmMaxRetries = Math.toIntExact(toml.getLong("challenge_dm_max_retries", 3L));
 
             // Phase 4: Limbo command restriction
             limboServer = toml.getString("limbo_server", "limbo");
@@ -1120,6 +1306,18 @@ public final class OrbisProxyLink {
         UUID uuid = player.getUniqueId();
         long now = System.currentTimeMillis();
 
+        // Cracked-player verification gate: deny if not yet verified via Discord 2FA
+        CachedAuthType authType = authTypeCache.get(player.getUsername().toLowerCase(Locale.ROOT));
+        if (authType != null && "cracked".equals(authType.authType())) {
+            if (!verifiedPlayers.contains(uuid)) {
+                event.setResult(ServerPreConnectEvent.ServerResult.denied());
+                player.sendMessage(Component.text(msg("cracked_not_verified",
+                        "🔐 Please wait — your identity is being verified via Discord."),
+                        NamedTextColor.GOLD));
+                return;
+            }
+        }
+
         CachedDecision cd = accessCache.get(uuid);
         if (cd != null && cd.expiresAtMs() > now) {
             if (cd.allowed()) return;
@@ -1195,6 +1393,17 @@ public final class OrbisProxyLink {
 
             UUID uuid = player.getUniqueId();
             long now = System.currentTimeMillis();
+
+            // Cracked-player verification gate: block /survival if not yet verified via Discord 2FA
+            CachedAuthType authType = authTypeCache.get(player.getUsername().toLowerCase(Locale.ROOT));
+            if (authType != null && "cracked".equals(authType.authType())) {
+                if (!verifiedPlayers.contains(uuid)) {
+                    player.sendMessage(Component.text(msg("cracked_not_verified",
+                            "🔐 Please wait — your identity is being verified via Discord."),
+                            NamedTextColor.GOLD));
+                    return;
+                }
+            }
 
             CachedDecision cd = accessCache.get(uuid);
             if (cd != null && cd.expiresAtMs() > now) {

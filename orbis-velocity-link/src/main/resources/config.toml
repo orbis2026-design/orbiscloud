@@ -93,6 +93,19 @@ auth_challenge_status_path_template = "/api/auth/challenge/status/{challenge_id}
 challenge_poll_seconds = 3
 challenge_timeout_seconds = 300
 
+# Inbound webhook server — receives POST /proxy/release from orbis-bot
+# Set webhook_enabled=true and configure the port when orbis-bot is on a remote host.
+# orbis-bot must be configured with: PROXY_WEBHOOK_URL=https://your-velocity-host:webhook_listen_port
+# The webhook uses the same HMAC-v2 signature verification as all other Orbis API calls.
+# Firewall: open webhook_listen_port only to the orbis-bot host IP.
+webhook_enabled = false
+webhook_listen_host = "0.0.0.0"
+webhook_listen_port = 25575
+
+# DM retry: if Discord DM delivery fails, retry up to this many times before giving up.
+challenge_dm_retry_delay_seconds = 30
+challenge_dm_max_retries = 3
+
 # Phase 4: Limbo command restriction
 # Server name for PicoLimbo (players here who are not verified have restricted commands)
 limbo_server = "limbo"
@@ -176,6 +189,9 @@ auth_challenge_dm_failed = "⚠ Could not send Discord DM. Make sure your DMs ar
 auth_approved = "✅ Login approved!"
 auth_denied = "❌ Login denied by account owner."
 auth_challenge_timeout = "⌛ Login approval timed out. Please try again."
+cracked_not_verified = "🔐 Please wait — your identity is being verified via Discord."
+auth_dm_retry = "⚠ Could not reach Discord. Retrying in {delay}s... ({attempt}/{max})"
+auth_dm_failed_final = "⚠ Could not send Discord DM after multiple attempts. Please ensure your DMs are open and reconnect."
 
 # Phase 4: Limbo command restriction messages
 limbo_cmd_blocked = "🔒 You must link your account first. Use /link"
