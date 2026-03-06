@@ -428,6 +428,18 @@ public final class OrbisProxyLink {
                 String authType = jsonStr(result, "auth_type", "unknown");
                 String uuid = jsonStr(result, "uuid", null);
 
+                // Edge Case 12 – Migration alert: bot flagged that a previously-cracked
+                // username now resolves as a premium account.  Log the event so staff can
+                // trigger the premium name-claim migration workflow.
+                boolean migrationRequired = result.has("migration_required") && result.get("migration_required").getAsBoolean();
+                if (migrationRequired) {
+                    proxy.getConsoleCommandSource().sendMessage(Component.text(
+                            "[OrbisLink] ⚠ MIGRATION REQUIRED: username=" + username
+                            + " was previously cracked but now resolves as premium (uuid=" + uuid + ")."
+                            + " Prompt the player to run /premium claim in Discord.",
+                            NamedTextColor.YELLOW));
+                }
+
                 long expiry = System.currentTimeMillis() + (authCacheTtlSeconds * 1000L);
                 authTypeCache.put(usernameLower, new CachedAuthType(authType, uuid, expiry));
                 applyAuthType(event, authType);
@@ -1626,6 +1638,18 @@ public final class OrbisProxyLink {
 
                     if (ex != null || code == null) {
                         p.get().sendMessage(Component.text(msg("link_service_unreachable", "⚠ Unable to reach link service. Try again later."), NamedTextColor.RED));
+                        return;
+                    }
+
+                    // Edge Case 8/9 – Relink Hijack / Race guard:
+                    // Bot returns "already_linked" when the UUID is already associated with a
+                    // Discord account.  The player must /unlink from Discord first.
+                    if ("already_linked".equals(code)) {
+                        p.get().sendMessage(Component.text(
+                                msg("already_linked_discord",
+                                        "⚠ This account is already linked to a Discord user. "
+                                        + "The original owner must use /unlink in Discord before you can link."),
+                                NamedTextColor.RED));
                         return;
                     }
 
@@ -2835,6 +2859,10 @@ public final class OrbisProxyLink {
 
         return http.sendAsync(req, HttpResponse.BodyHandlers.ofString())
                 .thenApply(res -> {
+                    // Edge Case 9 – Link Code Race / Relink Guard:
+                    // A 409 means the UUID is already linked to a Discord account.
+                    // Return a sentinel so the caller can display a specific message.
+                    if (res.statusCode() == 409) return "already_linked";
                     if (res.statusCode() != 200) return null;
                     JsonObject obj = JsonParser.parseString(res.body()).getAsJsonObject();
                     return jsonStr(obj, "code", null);

@@ -156,3 +156,60 @@ Each pending cracked player challenge spawns a scheduled poll task. Under high c
 | Challenge timeout rate (cracked) | < 5% | > 20% for 2+ minutes |
 | Nonce cache size | < 10,000 | > 15,000 for 2+ minutes |
 | Auth cache size | < 8,000 (below 10,000 cap) | Approaching cap — eviction active |
+
+## Edge case hardening (post-analysis additions)
+
+The following edge cases were identified after the initial hybrid auth roll-out and have been addressed in the codebase.
+
+### Edge Case 8 – Discord Relink Hijack
+**Attack**: Attacker joins with the same cracked username, generates a new link code, and relinks to their own Discord account.
+
+**Mitigation** (✅ implemented):
+- `set_linked()` now checks for an existing `discord_id` on the UUID before writing. If the UUID is already linked to a *different* Discord account, a `RelinkBlockedError` is raised and the `/link` Discord command surfaces an explicit error message.
+- `/linkcode/create` API endpoint returns HTTP 409 (`already_linked`) if the UUID already has a linked Discord account; the Velocity plugin translates this into a player-visible error message.
+- The original owner must explicitly run `/unlink` in Discord before anyone else can link the same UUID.
+
+### Edge Case 9 – Link Code Race
+**Attack**: Multiple players connect as the same cracked username simultaneously, each generating a link code. A race condition could allow an attacker to consume an earlier code.
+
+**Mitigation** (✅ implemented):
+- `create_link_code()` always invalidates the previous code for the UUID before issuing a new one (`DELETE FROM link_codes WHERE uuid=?` before insert), ensuring only one valid code exists per player at any time.
+- `create_link_code()` also rejects code generation entirely when the UUID is already linked (raises `RelinkBlockedError`).
+- `consume_link_code()` now atomically deletes the code on consumption, preventing replay by two concurrent Discord `/link` calls.
+
+### Edge Case 10 – IP Session Cache Theft
+**Attack**: After relinking, the attacker's IP is auto-approved for the session because the old session cache entry still exists.
+
+**Mitigation** (✅ implemented):
+- `set_linked()` purges all `auth_sessions` rows for the player's IGN before completing the link, forcing the new Discord owner to complete the 2FA challenge on their first login.
+
+### Edge Case 12 – Premium Name Purchase After Cracked Link
+**Attack**: A player buys a Mojang account using their former cracked username. The DB still associates the old offline UUID, preventing the premium player from logging in under their own name.
+
+**Mitigation** (✅ implemented):
+- `auth_resolve` now detects when a username is linked in the DB with an offline UUID but the Mojang API returns a *different* premium UUID, and returns `"migration_required": true` in the response.
+- The Velocity plugin logs a prominent console warning with the conflicting UUIDs and prompts staff to run the `/premium claim` Discord migration workflow.
+- The bot also emits a `WARNING`-level log entry with both UUIDs for monitoring ingestion.
+
+### Edge Case 13 – Concurrent Session / Multi-Login
+**Attack**: Two players connect simultaneously as the same cracked username (same offline UUID). Both receive a challenge; the original owner approves one, but the second challenge remains dangling.
+
+**Mitigation** (✅ implemented):
+- The `auth_challenge` endpoint now sets any existing `pending` challenge for the username to `denied` before inserting the new one. This orphan-mitigation pass ensures only the most recent connection's challenge is ever active.
+
+### Edge Case 15 – DM Blocked / DMs Disabled
+**Attack**: Player's Discord DMs are disabled, so the 2FA challenge DM cannot be delivered, permanently blocking login.
+
+**Mitigation** (✅ implemented):
+- A new `AUTH_CHALLENGE_FALLBACK_CHANNEL_ID` environment variable can be set to a Discord channel ID.
+- When DM delivery fails, `auth_challenge` falls back to posting the interactive approve/deny embed in the configured channel, mentioning the Discord user so they receive a notification.
+- The API response status is `"challenge_sent_fallback_channel"` in this path, allowing the proxy to log the event.
+- If neither DM nor fallback channel delivery succeeds, the status remains `"dm_failed"` and the player is prompted to contact staff.
+
+### Edge Case 17 – Auth Cache Poisoning via Username Cycling
+**Attack**: An attacker mass-connects with unique cracked usernames to flood the `authTypeCache`, evicting legitimate entries.
+
+**Mitigation** (✅ implemented):
+- `enforce_rate_limits()` now applies per-IP rate limits on both `/api/auth/resolve` (2 req/s burst 10, on top of the existing per-key-ID global limit) and `/api/auth/challenge` (1 req/s burst 5 per IP).
+- The existing `authCacheMaxSize` + `pruneAuthTypeCache()` provide a hard cap on the in-proxy cache.
+- Proxy-level connection throttling (VelocityGuard / WaterfallGuard) is recommended as a complementary control.

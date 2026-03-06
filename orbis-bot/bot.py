@@ -108,6 +108,7 @@ TICKET_WATCH_INTERVAL_SECONDS = int(os.getenv("TICKET_WATCH_INTERVAL_SECONDS") o
 
 
 LINK_LOG_CHANNEL_ID = int(os.getenv("LINK_LOG_CHANNEL_ID") or "0")
+AUTH_CHALLENGE_FALLBACK_CHANNEL_ID = int(os.getenv("AUTH_CHALLENGE_FALLBACK_CHANNEL_ID") or "0")
 
 STATUS_SERVERS_RAW = os.getenv("STATUS_SERVERS", "").strip()
 STATUS_SERVERS_OVERRIDE = [s.strip().lower() for s in STATUS_SERVERS_RAW.split(",") if s.strip()] if STATUS_SERVERS_RAW else []
@@ -1547,6 +1548,7 @@ async def enforce_rate_limits(request: Request) -> None:
     # Identify caller
     key_id = getattr(request.state, "orbis_key_id", "legacy")
     path = request.url.path or "/"
+    client_ip = request.client.host if request.client else "unknown"
 
     # Default bucket
     rate, burst, bucket = 10.0, 30.0, "default"
@@ -1576,12 +1578,30 @@ async def enforce_rate_limits(request: Request) -> None:
                 if not ok:
                     raise HTTPException(429, "Rate limited (link status)")
 
-
-
     elif path.startswith("/linkcode/create"):
-
         bucket = "linkcreate"
         rate, burst = 2.0, 6.0
+
+    elif path.startswith("/api/auth/resolve"):
+        # Edge Case 17 – Auth Cache Poisoning via Username Cycling:
+        # Apply a per-IP rate limit so a single attacker cannot flood unique cracked
+        # usernames through the resolve endpoint to evict legitimate cache entries.
+        bucket = "auth_resolve"
+        rate, burst = 5.0, 20.0
+        per_ip_bucket = f"auth_resolve:ip:{client_ip}"
+        ok_ip = await rate_limit_allow(key_id, per_ip_bucket, rate=2.0, burst=10.0)
+        if not ok_ip:
+            raise HTTPException(429, "Rate limited (auth resolve per-IP)")
+
+    elif path.startswith("/api/auth/challenge"):
+        # Edge Case 17 – also rate-limit challenge creation per caller key and per IP
+        # to prevent challenge flooding (Edge Case 3 from the security analysis).
+        bucket = "auth_challenge"
+        rate, burst = 3.0, 10.0
+        per_ip_bucket = f"auth_challenge:ip:{client_ip}"
+        ok_ip = await rate_limit_allow(key_id, per_ip_bucket, rate=1.0, burst=5.0)
+        if not ok_ip:
+            raise HTTPException(429, "Rate limited (auth challenge per-IP)")
 
     elif path.startswith("/actions/poll/"):
         bucket = "actionpoll"
@@ -2491,6 +2511,16 @@ async def ensure_access_row(uuid: str, ign: str | None, identity_key: str | None
         )
     await DB.commit()
 
+class RelinkBlockedError(Exception):
+    """Raised when set_linked() detects an attempt to relink a UUID that is already
+    associated with a different Discord account without an explicit prior unlink.
+    (Edge Case 8 – Discord Relink Hijack guard)
+    """
+    def __init__(self, existing_discord_id: int) -> None:
+        self.existing_discord_id = existing_discord_id
+        super().__init__(f"UUID already linked to discord_id={existing_discord_id}; unlink first")
+
+
 async def set_linked(uuid: str, discord_id: int, ign: str | None, grant_survival: bool = True, identity_key: str | None = None) -> None:
     assert DB is not None
     uuid_n = normalize_uuid(uuid)
@@ -2498,6 +2528,23 @@ async def set_linked(uuid: str, discord_id: int, ign: str | None, grant_survival
     ik = identity_key or (ign.lower() if ign else None)
 
     await ensure_access_row(uuid_n, ign, identity_key=ik)
+
+    # Edge Case 8 – Relink Hijack Guard: reject if this UUID is already linked to
+    # a *different* Discord account.  The player must explicitly /unlink first.
+    existing = await db_fetchone(
+        "SELECT discord_id, linked FROM access WHERE uuid=?",
+        (uuid_n,),
+    )
+    if existing and existing["linked"] == 1 and existing["discord_id"] and int(existing["discord_id"]) != discord_id:
+        raise RelinkBlockedError(int(existing["discord_id"]))
+
+    # Edge Case 10 – IP session cache invalidation on relink: clear cached sessions
+    # for this player's IGN so the new Discord owner must pass the 2FA challenge.
+    if ign:
+        await DB.execute(
+            "DELETE FROM auth_sessions WHERE LOWER(username)=?",
+            (ign.lower(),),
+        )
 
     # Mark linked first.
     await DB.execute(
@@ -2572,15 +2619,21 @@ async def create_link_code(uuid: str, ign: str | None) -> str:
     uuid_n = normalize_uuid(uuid)
     await ensure_access_row(uuid_n, ign)
 
-    row = await db_fetchone("SELECT code, expires_at FROM link_codes WHERE uuid=?", (uuid_n,))
-    now = utcnow()
-    if row:
-        with contextlib.suppress(Exception):
-            exp = datetime.fromisoformat(row["expires_at"])
-            if exp > now:
-                return row["code"]
+    # Edge Case 9 – Link Code Race: if this UUID is already linked, do not issue a
+    # new code.  The player must /unlink before relinking.
+    already_linked = await db_fetchone(
+        "SELECT linked FROM access WHERE uuid=? AND linked=1",
+        (uuid_n,),
+    )
+    if already_linked:
+        raise RelinkBlockedError(0)
+
+    # Edge Case 9 – Race mitigation: always invalidate any existing code for this
+    # UUID before issuing a new one, so only one valid code ever exists per player.
+    await DB.execute("DELETE FROM link_codes WHERE uuid=?", (uuid_n,))
 
     code = short_code(6)
+    now = utcnow()
     created_at = now.isoformat()
     expires_at = (now + timedelta(minutes=10)).isoformat()
     await DB.execute(
@@ -2601,6 +2654,10 @@ async def consume_link_code(code: str) -> tuple[str, str | None] | None:
         await DB.execute("DELETE FROM link_codes WHERE code=?", (code_u,))
         await DB.commit()
         return None
+    # Edge Case 9 – Race mitigation: delete the code on consume so it cannot be
+    # replayed concurrently by two Discord users hitting /link at the same moment.
+    await DB.execute("DELETE FROM link_codes WHERE code=?", (code_u,))
+    await DB.commit()
     return row["uuid"], row["ign"]
 
 
@@ -3173,7 +3230,22 @@ async def link_cmd(interaction: discord.Interaction, code: str):
         return
 
     uuid, ign = res
-    await set_linked(uuid=uuid, discord_id=interaction.user.id, ign=ign, grant_survival=True)
+    try:
+        await set_linked(uuid=uuid, discord_id=interaction.user.id, ign=ign, grant_survival=True)
+    except RelinkBlockedError:
+        # Edge Case 8: UUID already linked to a different Discord account
+        await followup_ephemeral(
+            interaction,
+            ui_md_card(
+                f"{UI_ICONS['link']} **Link**",
+                [
+                    f"**error:** {ui_code('account already linked to another Discord user')}",
+                    "The Minecraft account is already linked to a different Discord account.",
+                    "The original owner must use `/unlink` before you can link this account.",
+                ],
+            ),
+        )
+        return
     await audit(interaction.user.id, "link", {"uuid": uuid, "ign": ign}, True)
 
     # Log (public)
@@ -6009,6 +6081,8 @@ async def auth_resolve(request: Request):
       auth_type: "premium" | "cracked" | "bedrock" | "unknown"
       uuid:      Mojang UUID (if premium), null otherwise
       source:    How the decision was made (cache, mojang, db, prefix)
+      migration_required: true when a previously-cracked DB record now resolves as
+                          premium (Edge Case 12 – Premium Name Purchase After Cracked Link)
     """
     require_scope(request, "auth:resolve")
     body = await request.json()
@@ -6032,12 +6106,26 @@ async def auth_resolve(request: Request):
     name_result, uuid_result, mc_source = await mc_lookup_name(username)
 
     if uuid_result and mc_source in ("cache", "mojang"):
-        # Mojang returned a valid UUID => premium account
-        return {"auth_type": "premium", "uuid": uuid_result, "source": mc_source}
+        # Mojang returned a valid UUID => premium account.
+        # Edge Case 12 – Migration alert: if this username has a DB record whose
+        # offline UUID does not match the newly-discovered Mojang UUID, it was
+        # previously treated as cracked.  Flag it so Velocity can trigger the
+        # premium name-claim workflow and notify staff.
+        migration_required = bool(
+            row and row["uuid"] and row["uuid"].replace("-", "") != (uuid_result or "").replace("-", "")
+        )
+        if migration_required:
+            logging.warning(
+                "[Orbis] auth_resolve: username=%s previously cracked (uuid=%s) now resolves as premium (uuid=%s) — migration required",
+                username,
+                row["uuid"] if row else "none",
+                uuid_result,
+            )
+        return {"auth_type": "premium", "uuid": uuid_result, "source": mc_source, "migration_required": migration_required}
 
     if mc_source == "not_found":
         # Mojang says no such premium account => cracked
-        return {"auth_type": "cracked", "uuid": None, "source": "mojang"}
+        return {"auth_type": "cracked", "uuid": None, "source": "mojang", "migration_required": False}
 
     if mc_source in ("timeout", "error") or mc_source.startswith("http_"):
         # Mojang unreachable or errored. Check if we have a cached DB record.
@@ -6048,15 +6136,15 @@ async def auth_resolve(request: Request):
                 (f"name:{username.lower()}",),
             )
             if cached_row and cached_row["uuid"]:
-                return {"auth_type": "premium", "uuid": cached_row["uuid"], "source": "db_fallback"}
+                return {"auth_type": "premium", "uuid": cached_row["uuid"], "source": "db_fallback", "migration_required": False}
             elif cached_row and cached_row["source"] == "not_found":
-                return {"auth_type": "cracked", "uuid": None, "source": "db_fallback"}
+                return {"auth_type": "cracked", "uuid": None, "source": "db_fallback", "migration_required": False}
 
         # Fail closed: unknown player + Mojang unreachable = reject
-        return {"auth_type": "unknown", "uuid": None, "source": mc_source}
+        return {"auth_type": "unknown", "uuid": None, "source": mc_source, "migration_required": False}
 
     # Fallback: fail closed
-    return {"auth_type": "unknown", "uuid": None, "source": mc_source or "unknown"}
+    return {"auth_type": "unknown", "uuid": None, "source": mc_source or "unknown", "migration_required": False}
 
 
 @api.post("/api/auth/challenge")
@@ -6100,6 +6188,15 @@ async def auth_challenge(request: Request):
         if approved_at and utcnow() - approved_at < timedelta(hours=12):
             return {"ok": True, "status": "auto_approved", "challenge_id": challenge_id}
 
+    # Edge Case 13 – Concurrent session / orphan challenge mitigation:
+    # Deny any existing pending challenge for this username before inserting the new one.
+    # This prevents two players joining simultaneously as the same cracked username from
+    # both ending up with active challenges — the most recent connection wins.
+    await DB.execute(
+        "UPDATE auth_challenges SET status='denied' WHERE LOWER(username)=? AND status='pending'",
+        (username.lower(),),
+    )
+
     # Store the pending challenge
     await DB.execute(
         "INSERT OR REPLACE INTO auth_challenges (username, challenge_id, ip_address, discord_id, created_at, status) VALUES (?,?,?,?,?,?)",
@@ -6107,27 +6204,56 @@ async def auth_challenge(request: Request):
     )
     await DB.commit()
 
-    # Send Discord DM with interactive buttons
-    # Prefer guild member lookup (reliable DM context) over global fetch
+    # Build the challenge embed and interactive view (shared by DM and fallback channel)
+    view = AuthChallengeView(username, challenge_id, ip_address)
+    embed = discord.Embed(
+        title="🔐 Login Approval Required",
+        description=f"**{username}** is trying to log in from IP `{ip_address}`.\n\nDid you authorize this login?",
+        color=discord.Color.orange(),
+    )
+    embed.set_footer(text=f"Challenge: {challenge_id}")
+
+    # Attempt to send Discord DM with interactive buttons.
+    # Prefer guild member lookup (reliable DM context) over global fetch.
+    dm_sent = False
+    dm_error: str | None = None
     try:
         guild = bot.get_guild(GUILD_ID) if GUILD_ID else None
         user = (guild.get_member(discord_id) if guild else None) or await bot.fetch_user(discord_id)
         if user:
-            view = AuthChallengeView(username, challenge_id, ip_address)
-            embed = discord.Embed(
-                title="🔐 Login Approval Required",
-                description=f"**{username}** is trying to log in from IP `{ip_address}`.\n\nDid you authorize this login?",
-                color=discord.Color.orange(),
-            )
-            embed.set_footer(text=f"Challenge: {challenge_id}")
             await user.send(embed=embed, view=view)
-            return {"ok": True, "status": "challenge_sent", "challenge_id": challenge_id}
+            dm_sent = True
     except Exception as e:
-        logging.warning("[Orbis] auth challenge DM failed for %s (discord_id=%s): %s", username, discord_id, repr(e))
-        return {"ok": False, "status": "dm_failed", "challenge_id": challenge_id, "dm_error": repr(e)}
+        dm_error = repr(e)
+        logging.warning("[Orbis] auth challenge DM failed for %s (discord_id=%s): %s", username, discord_id, dm_error)
 
-    logging.warning("[Orbis] auth challenge DM failed for %s (discord_id=%s): user not found", username, discord_id)
-    return {"ok": False, "status": "dm_failed", "challenge_id": challenge_id, "dm_error": "user_not_found"}
+    if dm_sent:
+        return {"ok": True, "status": "challenge_sent", "challenge_id": challenge_id}
+
+    # Edge Case 15 – DM Blocked / DMs Disabled fallback:
+    # If the DM could not be delivered, post the challenge to the configured fallback
+    # channel so the player's Discord account can still approve/deny the login.
+    if AUTH_CHALLENGE_FALLBACK_CHANNEL_ID:
+        try:
+            fallback_ch = bot.get_channel(AUTH_CHALLENGE_FALLBACK_CHANNEL_ID) or await bot.fetch_channel(AUTH_CHALLENGE_FALLBACK_CHANNEL_ID)
+            if fallback_ch is not None:
+                # Tag the Discord user in the fallback message so they are notified
+                fallback_embed = discord.Embed(
+                    title="🔐 Login Approval Required (DM unavailable)",
+                    description=(
+                        f"<@{discord_id}> — your DMs appear to be disabled.\n\n"
+                        f"**{username}** is trying to log in from IP `{ip_address}`.\n\n"
+                        "Did you authorize this login? Use the buttons below."
+                    ),
+                    color=discord.Color.orange(),
+                )
+                fallback_embed.set_footer(text=f"Challenge: {challenge_id}")
+                await fallback_ch.send(embed=fallback_embed, view=view)
+                return {"ok": True, "status": "challenge_sent_fallback_channel", "challenge_id": challenge_id}
+        except Exception as fe:
+            logging.warning("[Orbis] auth challenge fallback channel send failed for %s: %s", username, repr(fe))
+
+    return {"ok": False, "status": "dm_failed", "challenge_id": challenge_id, "dm_error": dm_error or "user_not_found"}
 
 
 @api.get("/api/auth/challenge/status/{challenge_id}")
@@ -6333,7 +6459,11 @@ async def post_linkcode_create(request: Request):
     ign = body.get("ign")
     if not is_uuid(uuid):
         raise HTTPException(400, "Invalid uuid")
-    code = await create_link_code(uuid, ign)
+    try:
+        code = await create_link_code(uuid, ign)
+    except RelinkBlockedError:
+        # Edge Case 9: UUID already linked — proxy should inform the player to /unlink first
+        raise HTTPException(409, "already_linked")
     return {"uuid": uuid, "code": code, "expires_in_seconds": 600}
 
 @api.get("/linkcode/status/{uuid}")
