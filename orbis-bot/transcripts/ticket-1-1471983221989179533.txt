@@ -1,4 +1,0 @@
-[2026-02-13 21:35:48 UTC] Orbot#5805 (1471419177674866708): 🎟️ **Ticket #1** opened by <@1471176346267816200>\n**Department:** Support\n**Reason:** a\n\nStaff will reply here. Close with `/ticket close <reason>`.
-[2026-02-13 21:35:48 UTC] Orbot#5805 (1471419177674866708): 
-[2026-02-13 21:35:54 UTC] orbis.1 (1471176346267816200): 
-[2026-02-13 21:36:03 UTC] Orbot#5805 (1471419177674866708): ✅ Ticket closed by <@1471176346267816200>. **Reason:** ngir

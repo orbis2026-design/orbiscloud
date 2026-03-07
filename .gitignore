@@ -22,12 +22,27 @@ venv/
 !.env.example
 *.pem
 *.key
+*.p12
+*.pfx
 
 # Databases and transient runtime files
 *.db
 *.db-shm
 *.db-wal
+*.sqlite
+*.sqlite3
+
+# Ticket transcripts (contain user PII: Discord IDs, usernames)
+transcripts/
+
+# JVM crash/error logs
+hs_err_pid*.log
+replay_pid*.log
+
+# TypeScript build info
+*.tsbuildinfo
 
 # OS/editor files
 .DS_Store
 *.swp
+Thumbs.db
