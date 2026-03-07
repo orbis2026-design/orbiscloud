@@ -111,6 +111,7 @@ TICKET_WATCH_INTERVAL_SECONDS = int(os.getenv("TICKET_WATCH_INTERVAL_SECONDS") o
 LINK_LOG_CHANNEL_ID = int(os.getenv("LINK_LOG_CHANNEL_ID") or "0")
 AUTH_CHALLENGE_FALLBACK_CHANNEL_ID = int(os.getenv("AUTH_CHALLENGE_FALLBACK_CHANNEL_ID") or "0")
 IP_SESSION_CACHE_TTL_HOURS = int(os.getenv("IP_SESSION_CACHE_TTL_HOURS") or "12")
+AUTH_CHALLENGE_RATE_LIMIT_SECONDS = int(os.getenv("AUTH_CHALLENGE_RATE_LIMIT_SECONDS") or "10")
 
 STATUS_SERVERS_RAW = os.getenv("STATUS_SERVERS", "").strip()
 STATUS_SERVERS_OVERRIDE = [s.strip().lower() for s in STATUS_SERVERS_RAW.split(",") if s.strip()] if STATUS_SERVERS_RAW else []
@@ -407,6 +408,9 @@ def reload_social_configs() -> None:
 # ============================================================
 # Helpers
 # ============================================================
+
+# Rate-limit tracker for 2FA challenge creation (keyed by IP or Discord ID)
+_challenge_rate_limits: dict[str, float] = {}
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -1745,6 +1749,47 @@ async def prune_expired_auth_sessions() -> None:
         except Exception as e:
             logging.warning("[Orbis] prune_expired_auth_sessions error: %r", e)
 
+
+async def revalidate_cracked_accounts() -> None:
+    """Periodic task: re-check cracked DB entries against Mojang API every 24h.
+
+    If a previously-cracked username now resolves as premium, log a warning
+    so staff can trigger the premium name-claim migration workflow.
+    """
+    while True:
+        await asyncio.sleep(86400)  # 24 hours
+        if DB is None:
+            continue
+        try:
+            rows = await db_fetchall(
+                "SELECT uuid, ign FROM access WHERE ign IS NOT NULL AND ign != '' "
+                "AND linked=1 AND uuid LIKE '________-____-3___-____-____________'"
+            )
+            flagged = 0
+            for row in rows:
+                ign = row["ign"]
+                if not ign:
+                    continue
+                try:
+                    _name, mojang_uuid, source = await mc_lookup_name(ign)
+                except Exception:
+                    continue
+                if mojang_uuid and source in ("mojang",):
+                    db_uuid = (row["uuid"] or "").replace("-", "")
+                    mojang_clean = mojang_uuid.replace("-", "")
+                    if db_uuid != mojang_clean:
+                        flagged += 1
+                        logging.warning(
+                            "[Orbis] cracked-to-premium revalidation: ign=%s db_uuid=%s now premium_uuid=%s — migration needed",
+                            ign, row["uuid"], mojang_uuid,
+                        )
+                # Throttle to avoid hitting Mojang rate limits
+                await asyncio.sleep(1.5)
+            if flagged:
+                logging.info("[Orbis] cracked-to-premium revalidation complete: %d account(s) flagged for migration", flagged)
+        except Exception as e:
+            logging.warning("[Orbis] revalidate_cracked_accounts error: %r", e)
+
 async def _nonce_seen(nonce: str) -> bool:
     """Return True if nonce was already used (replay).
 
@@ -2590,6 +2635,20 @@ async def set_linked(uuid: str, discord_id: int, ign: str | None, grant_survival
     if existing and existing["linked"] == 1 and existing["discord_id"] and int(existing["discord_id"]) != discord_id:
         raise RelinkBlockedError(int(existing["discord_id"]))
 
+    # Edge Case: Discord-ID reuse detection — warn if this Discord account is already
+    # linked to a *different* UUID (e.g. a new offline UUID reusing the same Discord).
+    reuse_row = await db_fetchone(
+        "SELECT uuid, ign FROM access WHERE discord_id=? AND linked=1 AND uuid!=?",
+        (discord_id, uuid_n),
+    )
+    if reuse_row:
+        logging.warning(
+            "[Orbis] Discord-ID reuse: discord_id=%s already linked to uuid=%s (ign=%s); "
+            "new link attempt for uuid=%s (ign=%s). Unlinking previous.",
+            discord_id, reuse_row["uuid"], reuse_row["ign"], uuid_n, ign,
+        )
+        await reset_player(reuse_row["uuid"])
+
     # Edge Case 10 – IP session cache invalidation on relink: clear cached sessions
     # for this player's IGN so the new Discord owner must pass the 2FA challenge.
     if ign:
@@ -2628,6 +2687,33 @@ async def set_linked(uuid: str, discord_id: int, ign: str | None, grant_survival
     await DB.execute("DELETE FROM link_codes WHERE uuid=?", (uuid_n,))
     await DB.commit()
 
+
+async def _proxy_revoke_session(username: str) -> None:
+    """Notify Velocity to revoke a player's verified session (kick or send to limbo)."""
+    try:
+        proxy_url = _env("PROXY_WEBHOOK_URL", "")
+        if not proxy_url:
+            return
+        assert HTTP is not None
+        payload = {"username": username, "action": "revoke"}
+        sig_body = json.dumps(payload).encode()
+        ts = str(int(time.time()))
+        nonce = secrets.token_hex(16)
+        body_hash = sha256_hex(sig_body)
+        canon = f"{ts}.{nonce}.POST./proxy/revoke.{body_hash}"
+        shared_secret = _env("API_SHARED_SECRET", "")
+        sig = hmac_hex(shared_secret, canon)
+        headers = {
+            "Content-Type": "application/json",
+            "X-Orbis-Ts": ts,
+            "X-Orbis-Nonce": nonce,
+            "X-Orbis-Sig": sig,
+        }
+        await HTTP.post(f"{proxy_url}/proxy/revoke", content=sig_body, headers=headers, timeout=5.0)
+    except Exception as e:
+        logging.warning("[Orbis] proxy revoke webhook failed for %s: %s", username, repr(e))
+
+
 async def reset_player(uuid: str) -> None:
     assert DB is not None
     uuid_n = normalize_uuid(uuid)
@@ -2638,13 +2724,22 @@ async def reset_player(uuid: str) -> None:
     await DB.execute("DELETE FROM link_codes WHERE uuid=?", (uuid_n,))
     await DB.execute("DELETE FROM server_access WHERE uuid=?", (uuid_n,))
     await DB.execute(
-        "UPDATE access SET discord_id=NULL, linked=0, survival_access=0, updated_at=? WHERE uuid=?",
+        "UPDATE access SET discord_id=NULL, linked=0, survival_access=0, identity_key=NULL, updated_at=? WHERE uuid=?",
         (utcnow().isoformat(), uuid_n),
     )
     # Purge IP session cache so a newly-linked Discord account always faces the 2FA challenge
     if ign:
         await DB.execute("DELETE FROM auth_sessions WHERE LOWER(username)=?", (ign,))
+        # Cancel any pending 2FA challenges for this player
+        await DB.execute(
+            "UPDATE auth_challenges SET status='cancelled' WHERE LOWER(username)=? AND status='pending'",
+            (ign,),
+        )
     await DB.commit()
+
+    # Notify Velocity to revoke any live session for this player
+    if ign:
+        await _proxy_revoke_session(ign)
 
 async def survival_access(uuid: str) -> bool:
     """Gate decision for Survival (policy-aware)."""
@@ -3343,34 +3438,86 @@ async def link_cmd(interaction: discord.Interaction, code: str):
 @tree.command(name="unlink", description="Unlink your Discord account (removes Survival access)", guild=discord.Object(id=GUILD_ID))
 async def unlink_cmd(interaction: discord.Interaction):
     require_guild(interaction)
-    await defer_ephemeral(interaction)
 
     assert DB is not None
     row = await db_fetchone("SELECT uuid, ign FROM access WHERE discord_id=?", (interaction.user.id,))
     if not row:
-        await followup_ephemeral(
-            interaction,
+        await interaction.response.send_message(
             ui_md_card(f"{UI_ICONS['link']} **Unlink**", [f"**error:** {ui_code('no linked account')}"]),
+            ephemeral=True,
         )
         return
 
     uuid = row["uuid"]
     ign = _row_get(row, "ign", "") or "unknown"
-    await reset_player(uuid)
-    await audit(interaction.user.id, "unlink", {"uuid": uuid}, True)
 
-    # Log (public)
-    desc = f"User: <@{interaction.user.id}>\nMC: {ui_code(ign)}\nUUID: {ui_code(uuid)}"
-    embed = ui_embed("link", f"🔌 Unlink", desc)
-    await log_to_channel(LINK_LOG_CHANNEL_ID, embed=embed)
-
-    await followup_ephemeral(
-        interaction,
-        ui_md_card(
-            f"{UI_ICONS['link']} **Unlink**",
-            [f"**status:** {ui_code('unlinked')}", f"**mc:** {ui_code(ign)}", f"**uuid:** {ui_code(uuid)}", f"**access:** {ui_code('survival revoked')}"],
+    # Confirmation step: show what will be affected before proceeding
+    confirm_view = _UnlinkConfirmView(interaction.user.id, uuid, ign)
+    embed = discord.Embed(
+        title="⚠️ Confirm Unlink",
+        description=(
+            f"You are about to unlink **{ign}** (`{uuid}`).\n\n"
+            "This will **revoke** your Survival access and any active sessions.\n"
+            "You will need to re-link to regain access.\n\n"
+            "Are you sure?"
         ),
+        color=discord.Color.orange(),
     )
+    await interaction.response.send_message(embed=embed, view=confirm_view, ephemeral=True)
+
+
+class _UnlinkConfirmView(discord.ui.View):
+    """Confirmation view for the /unlink command."""
+
+    def __init__(self, discord_user_id: int, uuid: str, ign: str):
+        super().__init__(timeout=60)
+        self.discord_user_id = discord_user_id
+        self.uuid = uuid
+        self.ign = ign
+
+    @discord.ui.button(label="✅ Confirm Unlink", style=discord.ButtonStyle.red)
+    async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.discord_user_id:
+            await interaction.response.send_message("⚠ This is not your unlink request.", ephemeral=True)
+            return
+
+        await reset_player(self.uuid)
+        await audit(interaction.user.id, "unlink", {"uuid": self.uuid}, True)
+
+        desc = f"User: <@{interaction.user.id}>\nMC: {ui_code(self.ign)}\nUUID: {ui_code(self.uuid)}"
+        embed = ui_embed("link", f"🔌 Unlink", desc)
+        await log_to_channel(LINK_LOG_CHANNEL_ID, embed=embed)
+
+        await interaction.response.edit_message(
+            embed=discord.Embed(
+                title=f"{UI_ICONS['link']} Unlink",
+                description="\n".join([
+                    f"**status:** {ui_code('unlinked')}",
+                    f"**mc:** {ui_code(self.ign)}",
+                    f"**uuid:** {ui_code(self.uuid)}",
+                    f"**access:** {ui_code('survival revoked')}",
+                ]),
+                color=discord.Color.green(),
+            ),
+            view=None,
+        )
+        self.stop()
+
+    @discord.ui.button(label="❌ Cancel", style=discord.ButtonStyle.grey)
+    async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.discord_user_id:
+            await interaction.response.send_message("⚠ This is not your unlink request.", ephemeral=True)
+            return
+
+        await interaction.response.edit_message(
+            embed=discord.Embed(
+                title=f"{UI_ICONS['link']} Unlink",
+                description="Unlink cancelled.",
+                color=discord.Color.light_grey(),
+            ),
+            view=None,
+        )
+        self.stop()
 
 # ============================================================
 # Discord: MC lookup / whois
@@ -6242,6 +6389,23 @@ async def auth_challenge(request: Request):
 
     discord_id = int(row["discord_id"])
 
+    # Rate limit: prevent challenge flooding per-IP and per-Discord account
+    now_mono = time.monotonic()
+    rate_keys = [f"ip:{player_ip}"] if player_ip else []
+    rate_keys.append(f"discord:{discord_id}")
+    for rk in rate_keys:
+        last = _challenge_rate_limits.get(rk, 0.0)
+        if now_mono - last <= AUTH_CHALLENGE_RATE_LIMIT_SECONDS:
+            return {"ok": False, "status": "rate_limited", "challenge_id": challenge_id}
+    for rk in rate_keys:
+        _challenge_rate_limits[rk] = now_mono
+    # Prune stale entries periodically (avoid unbounded growth)
+    if len(_challenge_rate_limits) > 5000:
+        cutoff_mono = now_mono - AUTH_CHALLENGE_RATE_LIMIT_SECONDS * 2
+        stale = [k for k, v in _challenge_rate_limits.items() if v < cutoff_mono]
+        for k in stale:
+            _challenge_rate_limits.pop(k, None)
+
     # --- IP-session cache check (Phase 3, configurable TTL) ---
     if player_ip:
         cutoff = (utcnow() - timedelta(hours=IP_SESSION_CACHE_TTL_HOURS)).isoformat()
@@ -6293,11 +6457,16 @@ async def auth_challenge(request: Request):
     dm_sent = False
     dm_error: str | None = None
     try:
-        guild = bot.get_guild(GUILD_ID) if GUILD_ID else None
-        user = (guild.get_member(discord_id) if guild else None) or await bot.fetch_user(discord_id)
+        guild = client.get_guild(GUILD_ID) if GUILD_ID else None
+        user = (guild.get_member(discord_id) if guild else None) or await client.fetch_user(discord_id)
         if user:
             await user.send(embed=embed, view=view)
             dm_sent = True
+    except discord.NotFound:
+        # Discord account deleted or disabled — cannot deliver 2FA challenge
+        dm_error = "discord_account_unavailable"
+        logging.warning("[Orbis] auth challenge: Discord account not found for %s (discord_id=%s)", username, discord_id)
+        return {"ok": False, "status": "discord_account_unavailable", "challenge_id": challenge_id}
     except Exception as e:
         dm_error = repr(e)
         logging.warning("[Orbis] auth challenge DM failed for %s (discord_id=%s): %s", username, discord_id, dm_error)
@@ -6310,7 +6479,7 @@ async def auth_challenge(request: Request):
     # channel so the player's Discord account can still approve/deny the login.
     if AUTH_CHALLENGE_FALLBACK_CHANNEL_ID:
         try:
-            fallback_ch = bot.get_channel(AUTH_CHALLENGE_FALLBACK_CHANNEL_ID) or await bot.fetch_channel(AUTH_CHALLENGE_FALLBACK_CHANNEL_ID)
+            fallback_ch = client.get_channel(AUTH_CHALLENGE_FALLBACK_CHANNEL_ID) or await client.fetch_channel(AUTH_CHALLENGE_FALLBACK_CHANNEL_ID)
             if fallback_ch is not None:
                 # Tag the Discord user in the fallback message so they are notified
                 fallback_embed = discord.Embed(
@@ -7755,6 +7924,7 @@ async def main():
     asyncio.create_task(giveaway_watcher())
     asyncio.create_task(ticket_watcher())
     asyncio.create_task(prune_expired_auth_sessions())
+    asyncio.create_task(revalidate_cracked_accounts())
 
     await asyncio.gather(run_api(), client.start(DISCORD_TOKEN))
 
