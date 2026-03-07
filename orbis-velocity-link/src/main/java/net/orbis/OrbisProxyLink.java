@@ -168,9 +168,11 @@ public final class OrbisProxyLink {
     private String authResolvePath;
     private String bedrockPrefix;
     private int authCacheTtlSeconds;
+    private int crackedCacheTtlSeconds;
 
     // Phase 2: Floodgate spoof detection (runtime reflection)
     private volatile boolean floodgateApiAvailable;
+    private boolean bedrockRequireLink;
 
     // Phase 3: Discord 2FA challenge for cracked players
     private String authChallengePath;
@@ -440,7 +442,10 @@ public final class OrbisProxyLink {
                             NamedTextColor.YELLOW));
                 }
 
-                long expiry = System.currentTimeMillis() + (authCacheTtlSeconds * 1000L);
+                // Use shorter cache TTL for cracked entries so premium name changes
+                // are detected sooner (Edge Case: Premium Name Purchase After Cracked Link)
+                int ttl = "cracked".equals(authType) ? crackedCacheTtlSeconds : authCacheTtlSeconds;
+                long expiry = System.currentTimeMillis() + (ttl * 1000L);
                 authTypeCache.put(usernameLower, new CachedAuthType(authType, uuid, expiry));
                 applyAuthType(event, authType);
 
@@ -641,8 +646,18 @@ public final class OrbisProxyLink {
         CachedAuthType authType = authTypeCache.get(username.toLowerCase(Locale.ROOT));
         String type = (authType != null) ? authType.authType() : "unknown";
 
-        if ("premium".equals(type) || "bedrock".equals(type)) {
-            // Premium and Bedrock players are automatically verified
+        if ("premium".equals(type)) {
+            // Premium players are automatically verified
+            verifiedPlayers.add(uuid);
+        } else if ("bedrock".equals(type)) {
+            if (bedrockRequireLink) {
+                // Bedrock players must be linked if configured; otherwise send to limbo
+                proxy.getScheduler().buildTask(this, () -> {
+                    if (proxy.getPlayer(uuid).isEmpty()) return;
+                    startCrackedAuthFlow(uuid, username);
+                }).delay(500, TimeUnit.MILLISECONDS).schedule();
+                return; // Skip auto-send; handled by challenge flow
+            }
             verifiedPlayers.add(uuid);
         } else if ("cracked".equals(type)) {
             // Cracked player — check if linked, then start 2FA challenge
@@ -714,6 +729,17 @@ public final class OrbisProxyLink {
         Optional<Player> playerOpt = proxy.getPlayer(uuid);
         if (playerOpt.isEmpty()) return;
         Player player = playerOpt.get();
+
+        // Mutex: only allow one pending challenge per username.
+        // If another player with the same cracked username already has a pending challenge, reject.
+        String usernameLower = username.toLowerCase(Locale.ROOT);
+        for (PendingChallenge existing : pendingChallenges.values()) {
+            if (existing.username().equalsIgnoreCase(usernameLower) && !existing.playerUuid().equals(uuid)) {
+                player.disconnect(Component.text(msg("auth_challenge_conflict",
+                        "⚠ Another login is already pending verification for this username."), NamedTextColor.RED));
+                return;
+            }
+        }
 
         String challengeId = UUID.randomUUID().toString();
         String ipAddress = "";
@@ -914,6 +940,7 @@ public final class OrbisProxyLink {
             java.net.InetSocketAddress addr = new java.net.InetSocketAddress(webhookListenHost, webhookListenPort);
             webhookServer = com.sun.net.httpserver.HttpServer.create(addr, 0);
             webhookServer.createContext("/proxy/release", this::handleWebhookRelease);
+            webhookServer.createContext("/proxy/revoke", this::handleWebhookRevoke);
             webhookServer.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(2));
             webhookServer.start();
             proxy.getConsoleCommandSource().sendMessage(Component.text(
@@ -1016,6 +1043,86 @@ public final class OrbisProxyLink {
                 } else if ("deny".equals(finalAction)) {
                     p.disconnect(Component.text(msg("auth_denied", "❌ Login denied by account owner."), NamedTextColor.RED));
                 }
+            }).schedule();
+
+            sendWebhookResponse(exchange, 200, "{\"ok\":true}");
+        } catch (Exception e) {
+            try {
+                sendWebhookResponse(exchange, 500, "{\"ok\":false,\"error\":\"internal_error\"}");
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void handleWebhookRevoke(com.sun.net.httpserver.HttpExchange exchange) {
+        try {
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                sendWebhookResponse(exchange, 405, "{\"ok\":false,\"error\":\"method_not_allowed\"}");
+                return;
+            }
+
+            byte[] bodyBytes = exchange.getRequestBody().readAllBytes();
+
+            // Verify HMAC-v2 signature
+            String ts = exchange.getRequestHeaders().getFirst("X-Orbis-Ts");
+            String nonce = exchange.getRequestHeaders().getFirst("X-Orbis-Nonce");
+            String sig = exchange.getRequestHeaders().getFirst("X-Orbis-Sig");
+            if (ts == null || nonce == null || sig == null) {
+                sendWebhookResponse(exchange, 401, "{\"ok\":false,\"error\":\"missing_signature_headers\"}");
+                return;
+            }
+            String bodyHash = sha256Hex(bodyBytes);
+            String canon = ts + "." + nonce + ".POST./proxy/revoke." + bodyHash;
+            String expected = hmacHex(canon);
+            if (!expected.equals(sig)) {
+                sendWebhookResponse(exchange, 401, "{\"ok\":false,\"error\":\"invalid_signature\"}");
+                return;
+            }
+
+            JsonObject body = JsonParser.parseString(new String(bodyBytes, StandardCharsets.UTF_8)).getAsJsonObject();
+            String username = jsonStr(body, "username", "");
+            String action = jsonStr(body, "action", "");
+
+            if (username.isBlank() || !"revoke".equals(action)) {
+                sendWebhookResponse(exchange, 400, "{\"ok\":false,\"error\":\"missing_fields\"}");
+                return;
+            }
+
+            proxy.getConsoleCommandSource().sendMessage(Component.text(
+                    "[OrbisProxyLink] Webhook revoke: username=" + username,
+                    NamedTextColor.YELLOW));
+
+            // Find online player by username and revoke their session
+            proxy.getScheduler().buildTask(this, () -> {
+                Optional<Player> playerOpt = proxy.getPlayer(username);
+                if (playerOpt.isEmpty()) return;
+                Player p = playerOpt.get();
+                UUID uuid = p.getUniqueId();
+
+                // Remove from verified set
+                verifiedPlayers.remove(uuid);
+                // Cancel any pending challenge
+                pendingChallenges.remove(uuid);
+                PollState pollState = challengePollTasks.remove(uuid);
+                if (pollState != null) {
+                    try { pollState.task().cancel(); } catch (Exception ignored) {}
+                }
+                // Clear auth type cache for this player
+                authTypeCache.remove(username.toLowerCase(Locale.ROOT));
+
+                // Send to limbo if configured, otherwise kick
+                if (limboServer != null && !limboServer.isBlank()) {
+                    Optional<RegisteredServer> limbo = proxy.getServer(limboServer);
+                    if (limbo.isPresent()) {
+                        p.sendMessage(Component.text(
+                                msg("auth_revoked", "⚠ Your account has been unlinked. Please re-link to continue."),
+                                NamedTextColor.RED));
+                        p.createConnectionRequest(limbo.get()).fireAndForget();
+                        return;
+                    }
+                }
+                p.disconnect(Component.text(
+                        msg("auth_revoked", "⚠ Your account has been unlinked. Please re-link to continue."),
+                        NamedTextColor.RED));
             }).schedule();
 
             sendWebhookResponse(exchange, 200, "{\"ok\":true}");
@@ -1141,7 +1248,9 @@ public final class OrbisProxyLink {
             // Phase 1: PreLogin auth forking
             authResolvePath = toml.getString("auth_resolve_path", "/api/auth/resolve");
             bedrockPrefix = toml.getString("bedrock_prefix", ".");
+            bedrockRequireLink = Boolean.TRUE.equals(toml.getBoolean("bedrock_require_link", false));
             authCacheTtlSeconds = Math.toIntExact(toml.getLong("auth_cache_ttl_seconds", 600L));
+            crackedCacheTtlSeconds = Math.toIntExact(toml.getLong("cracked_cache_ttl_seconds", 60L));
             authCacheMaxSize = Math.toIntExact(toml.getLong("auth_cache_max_size", 10000L));
 
             // Phase 3: 2FA challenge
