@@ -213,3 +213,32 @@ The following edge cases were identified after the initial hybrid auth roll-out 
 - `enforce_rate_limits()` now applies per-IP rate limits on both `/api/auth/resolve` (2 req/s burst 10, on top of the existing per-key-ID global limit) and `/api/auth/challenge` (1 req/s burst 5 per IP).
 - The existing `authCacheMaxSize` + `pruneAuthTypeCache()` provide a hard cap on the in-proxy cache.
 - Proxy-level connection throttling (VelocityGuard / WaterfallGuard) is recommended as a complementary control.
+
+### Edge Case 18 – Stale IP Session on Unlink
+**Attack**: A player unlinks their Discord account. Their previously approved IP addresses remain in `auth_sessions`, so whoever relinks (or re-uses) the username is auto-approved without completing the 2FA challenge.
+
+**Mitigation** (✅ implemented):
+- `reset_player()` (called by `/unlink`) now looks up the player's IGN before clearing the `access` row and deletes all `auth_sessions` rows for that username.
+- This matches the existing purge in `set_linked()` (Edge Case 10), closing the symmetric gap on the unlink path.
+
+### Gap closed – IP-session cache check in `POST /api/auth/challenge`
+**Issue**: The `auto_approved` response path in `OrbisProxyLink.java` was dead code because the `/api/auth/challenge` endpoint never queried `auth_sessions`; returning players always received a fresh Discord DM.
+
+**Fix** (✅ implemented):
+- `POST /api/auth/challenge` now performs the IP-session cache lookup before creating a new challenge. If a matching `(username, ip_address)` row exists within the TTL window and has not expired, the endpoint returns `{"status": "auto_approved"}` immediately, activating the previously-dead fast path in the Velocity plugin.
+- The TTL is controlled by the `IP_SESSION_CACHE_TTL_HOURS` environment variable (default `12`).
+
+### Gap closed – `auth_sessions` TTL enforcement and periodic pruning
+**Issue**: `auth_sessions` had no `expires_at` column and no prune job; rows accumulated forever, meaning approved IPs were cached indefinitely.
+
+**Fix** (✅ implemented):
+- `db_init()` now includes a safe migration that adds an `expires_at TEXT` column to `auth_sessions` if it is missing.
+- `AuthChallengeView.approve()` writes `expires_at = approved_at + IP_SESSION_CACHE_TTL_HOURS` when inserting into `auth_sessions`.
+- A new `prune_expired_auth_sessions()` background task runs every 60 minutes and removes rows whose `expires_at` has passed. Legacy rows without `expires_at` are pruned when their `approved_at` exceeds the TTL.
+
+### Gap closed – IP normalization in `auth_sessions`
+**Issue**: Raw IPs from Velocity may differ in representation (IPv4-mapped IPv6 `::ffff:1.2.3.4` vs `1.2.3.4`, uncompressed IPv6, etc.), causing stored values to not match incoming IPs and defeating the session cache.
+
+**Fix** (✅ implemented):
+- A new `normalize_ip()` helper strips IPv4-mapped IPv6 prefixes and compresses IPv6 addresses before storage and lookup.
+- All writes to `auth_sessions` (in `AuthChallengeView.approve()`) and all lookups (in `POST /api/auth/challenge`) now use `normalize_ip()` to ensure consistent representation.

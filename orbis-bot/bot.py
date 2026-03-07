@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import ipaddress as _ipaddress
 import uuid as uuid_module
 import hmac
 import json
@@ -109,6 +110,7 @@ TICKET_WATCH_INTERVAL_SECONDS = int(os.getenv("TICKET_WATCH_INTERVAL_SECONDS") o
 
 LINK_LOG_CHANNEL_ID = int(os.getenv("LINK_LOG_CHANNEL_ID") or "0")
 AUTH_CHALLENGE_FALLBACK_CHANNEL_ID = int(os.getenv("AUTH_CHALLENGE_FALLBACK_CHANNEL_ID") or "0")
+IP_SESSION_CACHE_TTL_HOURS = int(os.getenv("IP_SESSION_CACHE_TTL_HOURS") or "12")
 
 STATUS_SERVERS_RAW = os.getenv("STATUS_SERVERS", "").strip()
 STATUS_SERVERS_OVERRIDE = [s.strip().lower() for s in STATUS_SERVERS_RAW.split(",") if s.strip()] if STATUS_SERVERS_RAW else []
@@ -420,6 +422,23 @@ def normalize_uuid(u: str) -> str:
     if re.fullmatch(r"[0-9a-f]{32}", u):
         return f"{u[0:8]}-{u[8:12]}-{u[12:16]}-{u[16:20]}-{u[20:32]}"
     return u
+
+def normalize_ip(raw: str) -> str:
+    """Canonicalize an IP address string for consistent storage and comparison.
+
+    - Strips IPv4-mapped IPv6 prefixes (::ffff:1.2.3.4 → 1.2.3.4).
+    - Compresses IPv6 addresses.
+    - Falls back to the raw string if parsing fails (should never happen in practice).
+    """
+    if not raw:
+        return raw
+    try:
+        addr = _ipaddress.ip_address(raw.strip())
+        if isinstance(addr, _ipaddress.IPv6Address) and addr.ipv4_mapped:
+            return str(addr.ipv4_mapped)
+        return addr.compressed
+    except ValueError:
+        return raw.strip()
 
 def is_uuid(u: str) -> bool:
     u = normalize_uuid(u)
@@ -1325,6 +1344,16 @@ async def db_init() -> None:
         await DB.execute("CREATE INDEX IF NOT EXISTS idx_access_identity_key ON access(identity_key)")
         await DB.commit()
 
+    # auth_sessions: add expires_at if not present (TTL enforcement migration)
+    try:
+        auth_sessions_cols = await db_fetchall("PRAGMA table_info(auth_sessions)")
+        auth_sessions_col_names = {c["name"] for c in auth_sessions_cols}
+        if "expires_at" not in auth_sessions_col_names:
+            await DB.execute("ALTER TABLE auth_sessions ADD COLUMN expires_at TEXT")
+            await DB.commit()
+    except Exception as _e:
+        print(f"[Orbis] auth_sessions migration warning: {_e!r}")
+
     await refresh_ticket_dept_cache()
     await refresh_ticket_panel_cache()
     reload_social_configs()
@@ -1692,6 +1721,29 @@ async def _prune_nonces() -> None:
     with contextlib.suppress(Exception):
         await DB.execute("DELETE FROM nonces WHERE expires_at < ?", (now,))
         await DB.commit()
+
+async def prune_expired_auth_sessions() -> None:
+    """Remove expired IP session cache rows to prevent unbounded growth."""
+    while True:
+        await asyncio.sleep(3600)  # run every 60 minutes
+        if DB is None:
+            continue
+        try:
+            now_iso = utcnow().isoformat()
+            # Prune rows that have an expires_at set and it has passed
+            await DB.execute(
+                "DELETE FROM auth_sessions WHERE expires_at IS NOT NULL AND expires_at < ?",
+                (now_iso,),
+            )
+            # Also prune rows older than TTL that predate the expires_at column (legacy rows)
+            legacy_cutoff = (utcnow() - timedelta(hours=IP_SESSION_CACHE_TTL_HOURS)).isoformat()
+            await DB.execute(
+                "DELETE FROM auth_sessions WHERE expires_at IS NULL AND approved_at < ?",
+                (legacy_cutoff,),
+            )
+            await DB.commit()
+        except Exception as e:
+            logging.warning("[Orbis] prune_expired_auth_sessions error: %r", e)
 
 async def _nonce_seen(nonce: str) -> bool:
     """Return True if nonce was already used (replay).
@@ -2579,12 +2631,19 @@ async def set_linked(uuid: str, discord_id: int, ign: str | None, grant_survival
 async def reset_player(uuid: str) -> None:
     assert DB is not None
     uuid_n = normalize_uuid(uuid)
+    # Look up IGN before clearing the access row so we can purge auth_sessions by username
+    ign_row = await db_fetchone("SELECT ign FROM access WHERE uuid=?", (uuid_n,))
+    ign = (ign_row["ign"] or "").strip().lower() if ign_row else ""
+
     await DB.execute("DELETE FROM link_codes WHERE uuid=?", (uuid_n,))
     await DB.execute("DELETE FROM server_access WHERE uuid=?", (uuid_n,))
     await DB.execute(
         "UPDATE access SET discord_id=NULL, linked=0, survival_access=0, updated_at=? WHERE uuid=?",
         (utcnow().isoformat(), uuid_n),
     )
+    # Purge IP session cache so a newly-linked Discord account always faces the 2FA challenge
+    if ign:
+        await DB.execute("DELETE FROM auth_sessions WHERE LOWER(username)=?", (ign,))
     await DB.commit()
 
 async def survival_access(uuid: str) -> bool:
@@ -4870,10 +4929,14 @@ class AuthChallengeView(discord.ui.View):
             "UPDATE auth_challenges SET status='approved' WHERE LOWER(username)=? AND challenge_id=?",
             (self.username.lower(), self.challenge_id),
         )
-        # Update IP session cache
+        # Update IP session cache with normalized IP and expires_at
+        approved_now = utcnow()
+        expires_iso = (approved_now + timedelta(hours=IP_SESSION_CACHE_TTL_HOURS)).isoformat()
+        canonical_ip = normalize_ip(self.ip_address)
         await DB.execute(
-            "INSERT OR REPLACE INTO auth_sessions (username, ip_address, approved_at, challenge_id) VALUES (?,?,?,?)",
-            (self.username.lower(), self.ip_address, utcnow().isoformat(), self.challenge_id),
+            "INSERT OR REPLACE INTO auth_sessions "
+            "(username, ip_address, approved_at, challenge_id, expires_at) VALUES (?,?,?,?,?)",
+            (self.username.lower(), canonical_ip, approved_now.isoformat(), self.challenge_id, expires_iso),
         )
         await DB.commit()
 
@@ -6164,29 +6227,41 @@ async def auth_challenge(request: Request):
     if not username or not challenge_id:
         raise HTTPException(400, "username and challenge_id required")
 
+    # Normalize the player IP for consistent storage and comparison
+    player_ip = normalize_ip(ip_address) if ip_address else ""
+    username_l = username.lower()
+
     # Look up the linked Discord account for this player
     assert DB is not None
     row = await db_fetchone(
         "SELECT uuid, discord_id, linked FROM access WHERE LOWER(ign)=? AND linked=1",
-        (username.lower(),),
+        (username_l,),
     )
     if not row or not row["discord_id"]:
         return {"ok": False, "status": "not_linked", "challenge_id": challenge_id}
 
     discord_id = int(row["discord_id"])
 
-    # Check IP session cache (12h TTL)
-    session_row = await db_fetchone(
-        "SELECT approved_at FROM auth_sessions WHERE LOWER(username)=? AND ip_address=?",
-        (username.lower(), ip_address),
-    )
-    if session_row:
-        try:
-            approved_at = datetime.fromisoformat(session_row["approved_at"])
-        except (ValueError, TypeError):
-            approved_at = None
-        if approved_at and utcnow() - approved_at < timedelta(hours=12):
-            return {"ok": True, "status": "auto_approved", "challenge_id": challenge_id}
+    # --- IP-session cache check (Phase 3, configurable TTL) ---
+    if player_ip:
+        cutoff = (utcnow() - timedelta(hours=IP_SESSION_CACHE_TTL_HOURS)).isoformat()
+        session_row = await db_fetchone(
+            "SELECT ip_address, approved_at, expires_at FROM auth_sessions "
+            "WHERE LOWER(username)=? AND ip_address=? AND approved_at > ?",
+            (username_l, player_ip, cutoff),
+        )
+        # Also check expires_at if the column exists (post-migration rows)
+        if session_row:
+            expires_at_str = session_row.get("expires_at")
+            if expires_at_str is None:
+                return {"ok": True, "status": "auto_approved", "challenge_id": challenge_id}
+            try:
+                expires_at_dt = datetime.fromisoformat(expires_at_str)
+                if expires_at_dt > utcnow():
+                    return {"ok": True, "status": "auto_approved", "challenge_id": challenge_id}
+            except (ValueError, TypeError):
+                # Malformed expires_at — treat as not expired (approved_at cutoff already enforced above)
+                return {"ok": True, "status": "auto_approved", "challenge_id": challenge_id}
 
     # Edge Case 13 – Concurrent session / orphan challenge mitigation:
     # Deny any existing pending challenge for this username before inserting the new one.
@@ -6194,21 +6269,21 @@ async def auth_challenge(request: Request):
     # both ending up with active challenges — the most recent connection wins.
     await DB.execute(
         "UPDATE auth_challenges SET status='denied' WHERE LOWER(username)=? AND status='pending'",
-        (username.lower(),),
+        (username_l,),
     )
 
     # Store the pending challenge
     await DB.execute(
         "INSERT OR REPLACE INTO auth_challenges (username, challenge_id, ip_address, discord_id, created_at, status) VALUES (?,?,?,?,?,?)",
-        (username.lower(), challenge_id, ip_address, discord_id, utcnow().isoformat(), "pending"),
+        (username_l, challenge_id, player_ip, discord_id, utcnow().isoformat(), "pending"),
     )
     await DB.commit()
 
     # Build the challenge embed and interactive view (shared by DM and fallback channel)
-    view = AuthChallengeView(username, challenge_id, ip_address)
+    view = AuthChallengeView(username, challenge_id, player_ip)
     embed = discord.Embed(
         title="🔐 Login Approval Required",
-        description=f"**{username}** is trying to log in from IP `{ip_address}`.\n\nDid you authorize this login?",
+        description=f"**{username}** is trying to log in from IP `{player_ip}`.\n\nDid you authorize this login?",
         color=discord.Color.orange(),
     )
     embed.set_footer(text=f"Challenge: {challenge_id}")
@@ -6242,7 +6317,7 @@ async def auth_challenge(request: Request):
                     title="🔐 Login Approval Required (DM unavailable)",
                     description=(
                         f"<@{discord_id}> — your DMs appear to be disabled.\n\n"
-                        f"**{username}** is trying to log in from IP `{ip_address}`.\n\n"
+                        f"**{username}** is trying to log in from IP `{player_ip}`.\n\n"
                         "Did you authorize this login? Use the buttons below."
                     ),
                     color=discord.Color.orange(),
@@ -7679,6 +7754,7 @@ async def main():
     asyncio.create_task(audit_worker())
     asyncio.create_task(giveaway_watcher())
     asyncio.create_task(ticket_watcher())
+    asyncio.create_task(prune_expired_auth_sessions())
 
     await asyncio.gather(run_api(), client.start(DISCORD_TOKEN))
 
