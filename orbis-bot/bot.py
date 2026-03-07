@@ -6252,7 +6252,7 @@ async def auth_challenge(request: Request):
         )
         # Also check expires_at if the column exists (post-migration rows)
         if session_row:
-            expires_at_str = session_row.get("expires_at")
+            expires_at_str = session_row["expires_at"]
             if expires_at_str is None:
                 return {"ok": True, "status": "auto_approved", "challenge_id": challenge_id}
             try:
