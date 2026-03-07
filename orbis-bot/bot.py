@@ -1749,6 +1749,47 @@ async def prune_expired_auth_sessions() -> None:
         except Exception as e:
             logging.warning("[Orbis] prune_expired_auth_sessions error: %r", e)
 
+
+async def revalidate_cracked_accounts() -> None:
+    """Periodic task: re-check cracked DB entries against Mojang API every 24h.
+
+    If a previously-cracked username now resolves as premium, log a warning
+    so staff can trigger the premium name-claim migration workflow.
+    """
+    while True:
+        await asyncio.sleep(86400)  # 24 hours
+        if DB is None:
+            continue
+        try:
+            rows = await db_fetchall(
+                "SELECT uuid, ign FROM access WHERE ign IS NOT NULL AND ign != '' "
+                "AND linked=1 AND uuid LIKE '________-____-3___-____-____________'"
+            )
+            flagged = 0
+            for row in rows:
+                ign = row["ign"]
+                if not ign:
+                    continue
+                try:
+                    _name, mojang_uuid, source = await mc_lookup_name(ign)
+                except Exception:
+                    continue
+                if mojang_uuid and source in ("mojang",):
+                    db_uuid = (row["uuid"] or "").replace("-", "")
+                    mojang_clean = mojang_uuid.replace("-", "")
+                    if db_uuid != mojang_clean:
+                        flagged += 1
+                        logging.warning(
+                            "[Orbis] cracked-to-premium revalidation: ign=%s db_uuid=%s now premium_uuid=%s — migration needed",
+                            ign, row["uuid"], mojang_uuid,
+                        )
+                # Throttle to avoid hitting Mojang rate limits
+                await asyncio.sleep(1.5)
+            if flagged:
+                logging.info("[Orbis] cracked-to-premium revalidation complete: %d account(s) flagged for migration", flagged)
+        except Exception as e:
+            logging.warning("[Orbis] revalidate_cracked_accounts error: %r", e)
+
 async def _nonce_seen(nonce: str) -> bool:
     """Return True if nonce was already used (replay).
 
@@ -7883,6 +7924,7 @@ async def main():
     asyncio.create_task(giveaway_watcher())
     asyncio.create_task(ticket_watcher())
     asyncio.create_task(prune_expired_auth_sessions())
+    asyncio.create_task(revalidate_cracked_accounts())
 
     await asyncio.gather(run_api(), client.start(DISCORD_TOKEN))
 
