@@ -734,7 +734,7 @@ public final class OrbisProxyLink {
         // If another player with the same cracked username already has a pending challenge, reject.
         String usernameLower = username.toLowerCase(Locale.ROOT);
         for (PendingChallenge existing : pendingChallenges.values()) {
-            if (existing.username().equalsIgnoreCase(usernameLower) && !existing.playerUuid().equals(uuid)) {
+            if (existing.username().toLowerCase(Locale.ROOT).equals(usernameLower) && !existing.playerUuid().equals(uuid)) {
                 player.disconnect(Component.text(msg("auth_challenge_conflict",
                         "⚠ Another login is already pending verification for this username."), NamedTextColor.RED));
                 return;

@@ -6395,7 +6395,7 @@ async def auth_challenge(request: Request):
     rate_keys.append(f"discord:{discord_id}")
     for rk in rate_keys:
         last = _challenge_rate_limits.get(rk, 0.0)
-        if now_mono - last < AUTH_CHALLENGE_RATE_LIMIT_SECONDS:
+        if now_mono - last <= AUTH_CHALLENGE_RATE_LIMIT_SECONDS:
             return {"ok": False, "status": "rate_limited", "challenge_id": challenge_id}
     for rk in rate_keys:
         _challenge_rate_limits[rk] = now_mono
