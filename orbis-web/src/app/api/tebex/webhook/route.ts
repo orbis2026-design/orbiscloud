@@ -1,8 +1,35 @@
 import type { Prisma } from "@prisma/client";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { verifyTebexSignature } from "@/lib/tebex/webhook";
 import { generateTraceId } from "@/lib/control-dashboard";
+
+/**
+ * Returns a set of allowed client IPs parsed from `TEBEX_ALLOWED_IPS`.
+ * Format: comma-separated plain IP addresses (e.g. "1.2.3.4,5.6.7.8").
+ * When the variable is unset or empty, all IPs are permitted.
+ */
+function getAllowedIps(): Set<string> | null {
+  const raw = process.env.TEBEX_ALLOWED_IPS?.trim();
+  if (!raw) return null;
+  const ips = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return ips.length > 0 ? new Set(ips) : null;
+}
+
+function getClientIp(req: NextRequest): string {
+  return (
+    req.headers.get("x-real-ip") ||
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    "unknown"
+  );
+}
+
+function isIpAllowed(clientIp: string, allowlist: Set<string>): boolean {
+  return allowlist.has(clientIp);
+}
 
 function signatureFromHeaders(req: Request): string | null {
   return (
@@ -72,8 +99,23 @@ async function logWebhookEvent(type: string, metadata: Prisma.InputJsonObject) {
   await prisma.siteEvent.create({ data: { type, metadata } });
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   const traceId = generateTraceId("tebex");
+
+  // IP allowlist check
+  const allowlist = getAllowedIps();
+  if (allowlist) {
+    const clientIp = getClientIp(req);
+    if (!isIpAllowed(clientIp, allowlist)) {
+      await logWebhookEvent("tebex.webhook.rejected", {
+        traceId,
+        reason: "ip_not_allowed",
+        clientIp,
+      });
+      return NextResponse.json({ error: "Forbidden", traceId }, { status: 403 });
+    }
+  }
+
   const secret = process.env.TEBEX_WEBHOOK_SECRET;
   if (!secret) {
     await logWebhookEvent("tebex.webhook.rejected", { traceId, reason: "secret_not_configured" });

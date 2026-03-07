@@ -1,8 +1,33 @@
 import crypto from "crypto";
 import { buildOrbisV2Signature } from "@/lib/orbis-cloud";
 import { assertDirectScopeConfigured, getControlPlaneContract } from "@/lib/control-plane-contract";
+import type { ControlAgentResponse } from "@/lib/orbis-control";
 
 export type HostAgentServiceAction = "restart" | "stop" | "disable";
+
+// ─── Error class ─────────────────────────────────────────────────────────────
+
+export class HostAgentError extends Error {
+  readonly host: string;
+  readonly path: string;
+  readonly status: number | undefined;
+  readonly agentResponse: string | undefined;
+
+  constructor(opts: {
+    message: string;
+    host: string;
+    path: string;
+    status?: number;
+    agentResponse?: string;
+  }) {
+    super(opts.message);
+    this.name = "HostAgentError";
+    this.host = opts.host;
+    this.path = opts.path;
+    this.status = opts.status;
+    this.agentResponse = opts.agentResponse;
+  }
+}
 
 function mustEnv(key: string): string {
   const value = process.env[key]?.trim();
@@ -26,15 +51,24 @@ function secret(): string {
   return mustEnv("ORBIS_CONTROL_SECRET");
 }
 
+function hostAgentTimeoutMs(): number {
+  return Number(process.env.ORBIS_CONTROL_TIMEOUT_MS ?? "15000");
+}
+
 async function hostAgentFetch(input: {
   host: string;
   pathAndQuery: string;
   method: "GET" | "POST";
   traceId: string;
-}): Promise<unknown> {
+}): Promise<ControlAgentResponse> {
   getControlPlaneContract();
   const baseUrl = hostMap()[input.host];
-  if (!baseUrl) throw new Error(`Unknown host '${input.host}'`);
+  if (!baseUrl)
+    throw new HostAgentError({
+      message: `Unknown host '${input.host}'`,
+      host: input.host,
+      path: input.pathAndQuery,
+    });
 
   const serviceMatch = input.pathAndQuery.match(/^\/control\/service\/([^/]+)/);
   if (serviceMatch) assertDirectScopeConfigured(input.host, decodeURIComponent(serviceMatch[1]));
@@ -52,29 +86,55 @@ async function hostAgentFetch(input: {
     secretValue: secret(),
   });
 
-  const response = await fetch(`${baseUrl}${input.pathAndQuery}`, {
-    method: input.method,
-    headers: {
-      "Content-Type": "application/json",
-      "X-Orbis-Ts": String(ts),
-      "X-Orbis-Nonce": nonce,
-      "X-Orbis-Sig": sig,
-      "X-Orbis-KeyId": keyId(),
-      "X-Orbis-Trace-Id": input.traceId,
-    },
-    body: input.method === "GET" ? undefined : bodyBytes,
-    cache: "no-store",
-  });
+  const timeoutMs = hostAgentTimeoutMs();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}${input.pathAndQuery}`, {
+      method: input.method,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Orbis-Ts": String(ts),
+        "X-Orbis-Nonce": nonce,
+        "X-Orbis-Sig": sig,
+        "X-Orbis-KeyId": keyId(),
+        "X-Orbis-Trace-Id": input.traceId,
+      },
+      body: input.method === "GET" ? undefined : (bodyBytes as unknown as BodyInit),
+      cache: "no-store",
+      signal: controller.signal,
+    });
+  } catch (err) {
+    throw new HostAgentError({
+      message: err instanceof Error ? err.message : "Host agent request failed",
+      host: input.host,
+      path: input.pathAndQuery,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 
   const text = await response.text().catch(() => "");
   if (!response.ok) {
-    throw new Error(`Host agent ${input.pathAndQuery} failed: ${response.status}${text ? ` - ${text}` : ""}`);
+    throw new HostAgentError({
+      message: `Host agent ${input.pathAndQuery} failed: ${response.status}${text ? ` - ${text}` : ""}`,
+      host: input.host,
+      path: input.pathAndQuery,
+      status: response.status,
+      agentResponse: text || undefined,
+    });
   }
 
-  return text ? JSON.parse(text) : null;
+  return (text ? JSON.parse(text) : {}) as ControlAgentResponse;
 }
 
-export async function getHostServiceStatus(input: { host: string; service: string; traceId: string }) {
+export async function getHostServiceStatus(input: {
+  host: string;
+  service: string;
+  traceId: string;
+}): Promise<ControlAgentResponse> {
   return hostAgentFetch({
     host: input.host,
     method: "GET",
@@ -88,7 +148,7 @@ export async function postHostServiceAction(input: {
   service: string;
   action: HostAgentServiceAction;
   traceId: string;
-}) {
+}): Promise<ControlAgentResponse> {
   return hostAgentFetch({
     host: input.host,
     method: "POST",
